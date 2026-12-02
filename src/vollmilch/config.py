@@ -138,4 +138,13 @@ def load_config(path: str | Path) -> Config:
         log.warning("report.stats %s: only statistics in features.stats %s can be shown; using %s",
                     cfg["report"]["stats"], fs, rep)
     cfg["report"]["stats"] = rep
+    px = cfg["pixels"]
+    som = px["som"]
+    if not (isinstance(som, (list, tuple)) and len(som) == 2 and all(isinstance(x, int) and x >= 2 for x in som)):
+        raise ValueError(f"pixels.som must be two integers >= 2, e.g. [40, 40] (is {som})")
+    clip = px["clip"]
+    if clip != "auto" and not (isinstance(clip, (list, tuple)) and len(clip) == 2 and 0 <= clip[0] < clip[1] <= 100):
+        raise ValueError(f"pixels.clip must be auto or [low, high] percentiles with low < high (is {clip})")
+    if px["bin"] not in (1, 2, 4, 8):
+        raise ValueError(f"pixels.bin must be 1, 2, 4 or 8 (is {px['bin']})")
     return cfg

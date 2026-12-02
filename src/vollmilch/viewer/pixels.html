@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<link rel="icon" type="image/svg+xml" href="__FAVICON__">
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--line:#e2e5ea;--text:#1d2330;--muted:#6b7385;--acc:#2f6fed;--acc2:#e8f0ff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font:13px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg)}
+header{min-height:44px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:6px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+#logo svg{width:30px;height:30px;display:block;image-rendering:pixelated}
+header h1{font-size:15px;margin:0;font-weight:600;white-space:nowrap}
+header .meta{color:var(--muted);font-size:12px}
+header .sp{flex:1}
+button,select{font:inherit;color:inherit}
+button{background:#fff;border:1px solid var(--line);border-radius:6px;padding:4px 9px;cursor:pointer}
+button:hover{border-color:#b9c0cc}
+button.on{background:var(--acc2);border-color:var(--acc);color:#1747a6}
+select{border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:#fff}
+#app{display:grid;grid-template-columns:230px minmax(360px,1fr) 440px;height:calc(100% - 45px)}
+aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
+aside#right{border-right:0;border-left:1px solid var(--line)}
+section{padding:10px 12px;border-bottom:1px solid var(--line)}
+section h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 8px;font-weight:600;display:flex;align-items:center;gap:6px}
+section h2 .sp{flex:1}
+.small{font-size:11px;color:var(--muted)}
+.cl{display:grid;grid-template-columns:16px 12px 1fr auto;gap:6px;align-items:center;padding:2px 4px;border-radius:5px;cursor:pointer}
+.cl:hover{background:#f2f4f8}
+.cl.hl{background:var(--acc2)}
+.cl .pct{font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
+.sw{display:inline-block;width:11px;height:11px;border-radius:2px;border:1px solid rgba(0,0,0,.2)}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
+#toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+#mapwrap{flex:1;overflow:auto;background:#14171d;position:relative}
+#map{display:block;image-rendering:pixelated;cursor:crosshair}
+#info{padding:6px 10px;background:var(--panel);border-top:1px solid var(--line);min-height:30px;font-size:12px}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:11.5px}
+th,td{padding:2px 5px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
+.tablewrap{overflow:auto;max-height:340px}
+.hm td.v{min-width:14px;width:14px;padding:0;height:15px}
+.hm th.vert{writing-mode:vertical-rl;transform:rotate(180deg);text-align:left;padding:4px 1px;font-weight:500;color:var(--text)}
+#loading{position:fixed;inset:0;background:rgba(246,247,249,.96);display:flex;align-items:center;justify-content:center;font-size:15px;z-index:10}
+</style>
+</head>
+<body>
+<div id="loading">Loading…</div>
+<header>
+  <span id="logo" title="Vollmilch">__LOGO_SVG__</span><h1 id="title"></h1><span class="meta" id="hmeta"></span>
+  <span class="sp"></span>
+  <button id="bMeans" title="Mean scaled intensity per cluster and marker">Cluster means CSV</button>
+  <button id="bAbund" title="Share of each cluster per sample">Abundance CSV</button>
+</header>
+<div id="app">
+<aside id="left">
+  <section><h2>Clusters<span class="sp"></span><button id="bAll" class="small">all</button><button id="bNone" class="small">none</button></h2>
+    <div id="clusters"></div>
+    <div class="small" style="margin-top:6px">Tick to show, click a name to highlight (others dim). % of the pixels with signal, all samples.</div></section>
+</aside>
+<main>
+  <div id="toolbar"><label>sample <select id="sample"></select></label>
+    <span class="small">zoom</span><button data-z="0" class="on">fit</button><button data-z="1">1×</button><button data-z="2">2×</button><button data-z="4">4×</button>
+    <span class="sp" style="flex:1"></span><span class="small" id="mapmeta"></span></div>
+  <div id="mapwrap"><canvas id="map"></canvas></div>
+  <div id="info">Hover over the map to see the cluster.</div>
+</main>
+<aside id="right">
+  <section><h2>Mean intensity (scaled, per marker)</h2><div class="tablewrap" style="max-height:420px"><table class="hm" id="heat"></table></div>
+    <div class="small" style="margin-top:4px">Colour = cluster mean of the clipped and 0–1 scaled marker, scaled per marker (column). Rows: similar clusters together.</div></section>
+  <section><h2>Abundance per sample (% of pixels with signal)</h2><div class="tablewrap"><table id="abund"></table></div></section>
+  <section><h2>Neighbours (log2 observed / expected)</h2><div class="tablewrap"><table class="hm" id="nbr"></table></div>
+    <div class="small" style="margin-top:4px">Row cluster's neighbouring pixels of other clusters: red = column cluster more often next to it than its share predicts, blue = less often.</div></section>
+</aside>
+</div>
+<script id="manifest" type="application/json">/*__MANIFEST__*/null</script>
+<script id="blob-data" type="application/octet-stream">__DATA_B64__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const M = JSON.parse($("manifest").textContent);
+const K = M.clusters.length;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const hex2rgb = h => { const v = parseInt(h.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
+const VIR = ["#440154","#482878","#3e4989","#31688e","#26828e","#1f9e89","#35b779","#6ece58","#b5de2b","#fde725"].map(hex2rgb);
+const vir = t => { t = Math.max(0, Math.min(1, t)) * (VIR.length - 1); const k = Math.min(VIR.length - 2, Math.floor(t)), f = t - k; return VIR[k].map((c, i) => Math.round(c * (1 - f) + VIR[k + 1][i] * f)); };
+const div = t => { t = Math.max(-1, Math.min(1, t)); const a = Math.abs(t); return t >= 0 ? [255, Math.round(255 * (1 - a * .75)), Math.round(255 * (1 - a * .75))] : [Math.round(255 * (1 - a * .75)), Math.round(255 * (1 - a * .75)), 255]; };
+const rgbs = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+
+function b64ToBytes(s) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s);
+  const CH = 1 << 22, out = new Uint8Array(Math.floor(s.length * 3 / 4)); let o = 0;
+  for (let i = 0; i < s.length; i += CH) { const bin = atob(s.slice(i, i + CH)); for (let j = 0; j < bin.length; j++) out[o++] = bin.charCodeAt(j); }
+  return out.subarray(0, o);
+}
+async function gunzip(u8) { const st = new Blob([u8]).stream().pipeThrough(new DecompressionStream("gzip")); return await new Response(st).arrayBuffer(); }
+const TA = {uint8: Uint8Array, uint16: Uint16Array};
+
+let LAB = [];                    // per sample: label image (0 = background)
+const show = new Uint8Array(K + 1).fill(1);
+let hl = -1, cur = 0, zoom = 0;
+const RGB = [[0, 0, 0], ...M.clusters.map(c => hex2rgb(c.color))];
+const LS_KEY = "vollmilch-pixels:" + M.title;
+
+// ------------------------------------------------------------------ map
+function drawMap() {
+  const s = M.samples[cur], lab = LAB[cur], cv = $("map"), w = s.w, h = s.h;
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(w, h), d = img.data;
+  for (let p = 0; p < w * h; p++) {
+    const k = lab[p]; let c = show[k] ? RGB[k] : RGB[0];
+    if (hl > 0 && k !== hl && k > 0 && show[k]) c = [c[0] * .25 + 20, c[1] * .25 + 20, c[2] * .25 + 20];
+    d[p * 4] = c[0]; d[p * 4 + 1] = c[1]; d[p * 4 + 2] = c[2]; d[p * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const wrap = $("mapwrap"), f = zoom || Math.min((wrap.clientWidth || w) / w, (wrap.clientHeight || h) / h);
+  cv.style.width = Math.max(1, Math.round(w * f)) + "px"; cv.style.height = Math.max(1, Math.round(h * f)) + "px";
+  $("mapmeta").textContent = `${s.pixels.toLocaleString()} pixels with signal · 1 map pixel = ${s.step} image pixel${s.step > 1 ? "s" : ""} per side`;
+}
+function hover(e) {
+  const s = M.samples[cur], cv = $("map"), r = cv.getBoundingClientRect();
+  const x = Math.floor((e.clientX - r.left) / r.width * s.w), y = Math.floor((e.clientY - r.top) / r.height * s.h);
+  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return;
+  const k = LAB[cur][y * s.w + x];
+  $("info").innerHTML = k ? `<span class="sw" style="background:${M.clusters[k - 1].color}"></span> <b>${esc(M.clusters[k - 1].name)}</b> · highest: ${M.clusters[k - 1].top.map(esc).join(", ")} · image x ${x * s.step}, y ${y * s.step}`
+    : `background / outside the region · image x ${x * s.step}, y ${y * s.step}`;
+}
+
+// ------------------------------------------------------------------ panels
+function buildClusters() {
+  const tot = M.clusters.reduce((a, c) => a + c.pixels, 0) || 1;
+  $("clusters").innerHTML = M.clusters.map((c, i) => `<div class="cl" data-k="${i + 1}"><input type="checkbox" checked><span class="sw" style="background:${c.color}"></span><span>${esc(c.name)} <span class="small">${c.low ? "low signal" : c.top.slice(0, 2).map(esc).join(" ")}</span></span><span class="pct">${(100 * c.pixels / tot).toFixed(1)}%</span></div>`).join("");
+  for (const el of $("clusters").children) {
+    const k = +el.dataset.k, cb = el.querySelector("input");
+    cb.onchange = () => { show[k] = cb.checked ? 1 : 0; drawMap(); };
+    el.onclick = ev => { if (ev.target === cb) return; hl = hl === k ? -1 : k; for (const e of $("clusters").children) e.classList.toggle("hl", +e.dataset.k === hl); drawMap(); };
+  }
+}
+function heatmap() {
+  const C = M.markers.length, mx = M.markers.map((_, j) => Math.max(1e-9, ...M.mean_scaled.map(r => r[j])));
+  let h = `<tr><th></th>${M.markers.map(m => `<th class="vert">${esc(m)}</th>`).join("")}</tr>`;
+  for (const i of M.order) {
+    const c = M.clusters[i];
+    h += `<tr><td><span class="sw" style="background:${c.color}"></span> ${esc(c.name)}</td>` +
+      M.mean_scaled[i].map((v, j) => `<td class="v" title="${esc(c.name)} · ${esc(M.markers[j])}: ${v.toFixed(3)}" style="background:${rgbs(vir(v / mx[j]))}"></td>`).join("") + "</tr>";
+  }
+  $("heat").innerHTML = h;
+}
+function abundance() {
+  let h = `<tr><th>cluster</th>${M.samples.map(s => `<th>${esc(s.name.length > 12 ? s.name.slice(0, 11) + "…" : s.name)}</th>`).join("")}</tr>`;
+  M.clusters.forEach((c, k) => { h += `<tr><td><span class="sw" style="background:${c.color}"></span> ${esc(c.name)}</td>${M.abundance.map(a => `<td>${(100 * a[k]).toFixed(1)}</td>`).join("")}</tr>`; });
+  $("abund").innerHTML = h;
+}
+function neighbours() {
+  let h = `<tr><th></th>${M.order.map(i => `<th class="vert">${esc(M.clusters[i].name)}</th>`).join("")}</tr>`;
+  for (const i of M.order) {
+    h += `<tr><td><span class="sw" style="background:${M.clusters[i].color}"></span> ${esc(M.clusters[i].name)}</td>` + M.order.map(j => {
+      const v = M.enrichment[i][j];
+      return v === null ? `<td class="v" style="background:#f2f4f8"></td>` : `<td class="v" title="${esc(M.clusters[i].name)} next to ${esc(M.clusters[j].name)}: log2 ${v.toFixed(2)}" style="background:${rgbs(div(v / 2))}"></td>`;
+    }).join("") + "</tr>";
+  }
+  $("nbr").innerHTML = h;
+}
+function download(text, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type: "text/csv"})); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+const csvq = v => { v = String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+
+(async function main() {
+  try {
+    const buf = await gunzip(b64ToBytes($("blob-data").textContent.trim()));
+    LAB = M.samples.map((s, i) => { const e = M.blob["labels:" + i]; return new TA[e.dtype](buf, e.offset, e.length); });
+    $("blob-data").textContent = "";
+    $("title").textContent = M.title;
+    $("hmeta").textContent = `${K} clusters · ${M.samples.length} sample${M.samples.length > 1 ? "s" : ""} · ${M.markers.length} markers · SOM ${M.som.join("×")} · clip ${M.clip.join("–")} percentiles${M.subtracted ? " · background-subtracted: empty pixels = background" : ""}`;
+    $("sample").innerHTML = M.samples.map((s, i) => `<option value="${i}">${esc(s.name)}</option>`).join("");
+    $("sample").onchange = () => { cur = +$("sample").value; try { localStorage.setItem(LS_KEY, cur); } catch (e) { } drawMap(); };
+    for (const b of document.querySelectorAll("#toolbar button")) b.onclick = () => { zoom = +b.dataset.z; for (const x of document.querySelectorAll("#toolbar button")) x.classList.toggle("on", x === b); drawMap(); };
+    $("bAll").onclick = () => { show.fill(1); for (const c of $("clusters").querySelectorAll("input")) c.checked = true; drawMap(); };
+    $("bNone").onclick = () => { show.fill(0); show[0] = 1; for (const c of $("clusters").querySelectorAll("input")) c.checked = false; drawMap(); };
+    $("map").onmousemove = hover;
+    $("bMeans").onclick = () => download(["cluster," + M.markers.map(csvq).join(","), ...M.clusters.map((c, i) => [c.name, ...M.mean_scaled[i]].join(","))].join("\n") + "\n", "pixel_cluster_means.csv");
+    $("bAbund").onclick = () => download(["sample,cluster,pct", ...M.samples.flatMap((s, i) => M.clusters.map((c, k) => [csvq(s.name), c.name, (100 * M.abundance[i][k]).toFixed(3)].join(",")))].join("\n") + "\n", "pixel_cluster_abundance.csv");
+    buildClusters(); heatmap(); abundance(); neighbours();
+    try { const s = +localStorage.getItem(LS_KEY); if (s > 0 && s < M.samples.length) { cur = s; $("sample").value = s; } } catch (e) { }
+    $("loading").style.display = "none";
+    drawMap();
+    window.addEventListener("resize", () => { if (!zoom) drawMap(); });
+  } catch (e) { $("loading").innerHTML = `<div>Could not load this page: ${esc(e.message)}</div>`; console.error(e); }
+})();
+</script>
+</body>
+</html>

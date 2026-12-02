@@ -101,3 +101,19 @@ report:
   thumbnail_jpeg_quality: 90    # 100 = lossless PNG
   compartments: [cell, nucleus] # marker compartments offered in the viewer
   stats: [mean]
+
+# ---------------------------------------------------------------- pixel clusters
+# vollmilch pixels: clusters pixels instead of cells (no segmentation), after spatiomic:
+# clip + scale each channel, self-organising map (SOM), Leiden on the SOM nodes.
+pixels:
+  channels: all                 # all = the feature channels (features.channels minus features.exclude)
+  exclude: []                   # further channels to leave out, e.g. [DAPI]
+  train_pixels: 200000          # pixels sampled per sample to train the SOM
+  clip: auto                    # [low, high] percentiles per channel; auto: [50, 99.95], or [0, 99.95]
+                                # for background-subtracted images (empty pixels are then set aside)
+  som: [40, 40]                 # SOM nodes (rows, columns); more nodes = finer patterns, slower
+  iterations: 20
+  n_neighbors: 20               # kNN graph of the SOM nodes for Leiden
+  resolution: 1.0               # Leiden resolution: higher = more clusters
+  bin: 1                        # label every bin x bin pixels (2 or 4 for whole slides)
+  seed: 0

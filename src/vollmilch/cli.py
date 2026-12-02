@@ -122,6 +122,15 @@ def cmd_cofactors(a):
                         max_pixels=a.max_pixels, out_path=a.output, subtracted=a.subtracted))
 
 
+def cmd_pixels(a):
+    from .pipeline import setup_logging
+    from .pixels import run_pixels
+
+    cfg = _cfg(a.config)
+    setup_logging(cfg.out, a.verbose)
+    print(run_pixels(cfg, samples=a.samples.split(",") if a.samples else None, refit=a.refit, out_path=a.output))
+
+
 def cmd_embed(a):
     from .embed import run_embedding
     from .gating import evaluate_gates, load_embeddings, load_gates, viewer_features
@@ -234,6 +243,11 @@ def main(argv=None):
                    help="background-subtracted images (e.g. MELC): cofactor = 1st percentile of the positive cell values "
                         "(default) or of the positive pixel values")
     s.add_argument("-o", "--output", help="HTML path (default: <output>/cofactors/cofactors.html)")
+
+    s = add("pixels", cmd_pixels, "cluster pixels instead of cells (no segmentation; after spatiomic) and build a viewer")
+    s.add_argument("--samples", help="comma-separated sample names to label (the model is trained on all samples)")
+    s.add_argument("--refit", action="store_true", help="train a new model instead of reusing <output>/pixels/model.npz")
+    s.add_argument("-o", "--output", help="HTML path (default: <output>/pixels/pixels.html)")
 
     s = add("embed", cmd_embed, "UMAP + Leiden (uncorrected and Harmony) on all cells or a gated population")
     s.add_argument("--name", help="embedding name (default: all, or the population name)")
