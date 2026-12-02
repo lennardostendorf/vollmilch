@@ -6,7 +6,8 @@
 <title>__TITLE__</title>
 <link rel="icon" type="image/svg+xml" href="__FAVICON__">
 <style>
-:root{--bg:#f6f7f9;--panel:#fff;--line:#e2e5ea;--text:#1d2330;--muted:#6b7385;--acc:#2f6fed;--acc2:#e8f0ff;--warn:#b25b00}
+/* colours from the milk-carton logo: slate outline, carton blue; neutral chrome so only the data is saturated */
+:root{--bg:#eef0f2;--panel:#fff;--line:#dde1e6;--text:#2b3441;--muted:#596577;--acc:#4a5a70;--acc2:#d6e8f5;--paste:#3b3e43;--warn:#b25b00}
 *{box-sizing:border-box}
 html,body{margin:0;font:13px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg)}
 header{position:sticky;top:0;z-index:4;min-height:44px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:6px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -28,7 +29,7 @@ code,.kbd{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;backg
 .card.changed{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc2)}
 .card h2{font-size:14px;margin:0;font-weight:600;display:flex;align-items:center;gap:6px}
 .card h2 .sp{flex:1}
-.badge{font-size:10.5px;font-weight:600;border-radius:4px;padding:1px 5px;background:var(--acc2);color:#1747a6;display:none}
+.badge{font-size:10.5px;font-weight:600;border-radius:4px;padding:1px 5px;background:var(--acc2);color:var(--text);display:none}
 .card.changed .badge{display:inline-block}
 .ctl{display:flex;align-items:center;gap:6px;margin:6px 0 2px}
 .ctl input[type=range]{flex:1;min-width:0}
@@ -40,7 +41,7 @@ code,.kbd{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;backg
 .info{font-size:11.5px;color:var(--muted);margin:2px 0 4px}
 .card canvas{display:block;width:100%}
 .cursor{font-size:11px;color:var(--muted);min-height:15px;font-variant-numeric:tabular-nums}
-#loading{position:fixed;inset:0;background:rgba(246,247,249,.96);display:flex;align-items:center;justify-content:center;font-size:15px;z-index:10}
+#loading{position:fixed;inset:0;background:rgba(238,240,242,.96);display:flex;align-items:center;justify-content:center;font-size:15px;z-index:10}
 .hidden{display:none}
 </style>
 </head>

@@ -6,7 +6,8 @@
 <title>__TITLE__</title>
 <link rel="icon" type="image/svg+xml" href="__FAVICON__">
 <style>
-:root{--bg:#f6f7f9;--panel:#fff;--line:#e2e5ea;--text:#1d2330;--muted:#6b7385;--acc:#2f6fed;--acc2:#e8f0ff}
+/* colours from the milk-carton logo: slate outline, carton blue; neutral chrome so only the data is saturated */
+:root{--bg:#eef0f2;--panel:#fff;--line:#dde1e6;--text:#2b3441;--muted:#596577;--acc:#4a5a70;--acc2:#d6e8f5;--paste:#3b3e43}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;font:13px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg)}
 header{min-height:44px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:6px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -17,7 +18,7 @@ header .sp{flex:1}
 button,select{font:inherit;color:inherit}
 button{background:#fff;border:1px solid var(--line);border-radius:6px;padding:4px 9px;cursor:pointer}
 button:hover{border-color:#b9c0cc}
-button.on{background:var(--acc2);border-color:var(--acc);color:#1747a6}
+button.on{background:var(--acc2);border-color:var(--acc);color:var(--text)}
 select{border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:#fff}
 #app{display:grid;grid-template-columns:230px minmax(360px,1fr) 440px;height:calc(100% - 45px)}
 aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
@@ -33,7 +34,7 @@ section h2 .sp{flex:1}
 .sw{display:inline-block;width:11px;height:11px;border-radius:2px;border:1px solid rgba(0,0,0,.2)}
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
 #toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
-#mapwrap{flex:1;overflow:auto;background:#14171d;position:relative}
+#mapwrap{flex:1;overflow:auto;background:var(--paste);position:relative}
 #map{display:block;image-rendering:pixelated;cursor:crosshair}
 #info{padding:6px 10px;background:var(--panel);border-top:1px solid var(--line);min-height:30px;font-size:12px}
 table{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:11.5px}
@@ -43,7 +44,7 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
 .tablewrap{overflow:auto;max-height:340px}
 .hm td.v{min-width:14px;width:14px;padding:0;height:15px}
 .hm th.vert{writing-mode:vertical-rl;transform:rotate(180deg);text-align:left;padding:4px 1px;font-weight:500;color:var(--text)}
-#loading{position:fixed;inset:0;background:rgba(246,247,249,.96);display:flex;align-items:center;justify-content:center;font-size:15px;z-index:10}
+#loading{position:fixed;inset:0;background:rgba(238,240,242,.96);display:flex;align-items:center;justify-content:center;font-size:15px;z-index:10}
 </style>
 </head>
 <body>

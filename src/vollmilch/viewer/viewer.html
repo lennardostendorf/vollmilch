@@ -6,7 +6,8 @@
 <title>__TITLE__</title>
 <link rel="icon" type="image/svg+xml" href="__FAVICON__">
 <style>
-:root{--bg:#f6f7f9;--panel:#fff;--line:#e2e5ea;--text:#1d2330;--muted:#6b7385;--acc:#2f6fed;--acc2:#e8f0ff;--warn:#b25b00}
+/* colours from the milk-carton logo: slate outline, carton blue; neutral chrome so only the data is saturated */
+:root{--bg:#eef0f2;--panel:#fff;--line:#dde1e6;--text:#2b3441;--muted:#596577;--acc:#4a5a70;--acc2:#d6e8f5;--paste:#3b3e43;--warn:#b25b00}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;font:13px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg)}
 header{height:44px;display:flex;align-items:center;gap:12px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -17,7 +18,7 @@ header .sp{flex:1}
 button,select,input[type=text],input[type=number]{font:inherit;color:inherit}
 button{background:#fff;border:1px solid var(--line);border-radius:6px;padding:4px 9px;cursor:pointer}
 button:hover{border-color:#b9c0cc}
-button.on{background:var(--acc2);border-color:var(--acc);color:#1747a6}
+button.on{background:var(--acc2);border-color:var(--acc);color:var(--text)}
 button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
 select,input[type=text],input[type=number]{border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:#fff;max-width:100%}
 #app{display:grid;grid-template-columns:280px minmax(420px,1fr) 380px;height:calc(100% - 44px)}
@@ -37,25 +38,25 @@ section h2 .sp{flex:1}
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
 #toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
 #crumbs{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
-#crumbs a{color:var(--acc);cursor:pointer;text-decoration:none}
+#crumbs a{color:var(--acc);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 #crumbs b{font-weight:600}
 #plotwrap{position:relative;flex:1 1 60%;min-height:260px;background:#fff}
 #plotwrap canvas{position:absolute;inset:0;width:100%;height:100%}
 #overlay{cursor:crosshair}
-#tooltip{position:absolute;pointer-events:none;background:rgba(20,24,33,.92);color:#fff;padding:5px 7px;border-radius:5px;font-size:11.5px;display:none;white-space:nowrap;z-index:3}
+#tooltip{position:absolute;pointer-events:none;background:rgba(43,52,65,.94);color:#fff;padding:5px 7px;border-radius:5px;font-size:11.5px;display:none;white-space:nowrap;z-index:3}
 #gbar{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--panel);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 #gbar .sp{flex:1}
 #hoverBox{display:grid;grid-template-columns:168px 1fr;gap:10px;align-items:start}
-#hoverCv{width:168px;height:168px;background:#14171d;border-radius:4px;image-rendering:pixelated}
+#hoverCv{width:168px;height:168px;background:var(--paste);border-radius:4px;image-rendering:pixelated}
 #hoverInfo{font-size:12px;min-width:0;overflow:hidden}
 #hoverInfo b{font-weight:600}
 #hoverInfo table{margin-top:4px}
 #hoverInfo td{padding:1px 4px}
-#galleryWrap{flex:0 0 auto;height:34%;min-height:120px;overflow:auto;background:#14171d;padding:6px}
+#galleryWrap{flex:0 0 auto;height:34%;min-height:120px;overflow:auto;background:var(--paste);padding:6px}
 #gallery{display:flex;flex-wrap:wrap;gap:5px}
 .tile{position:relative;cursor:pointer;line-height:0}
 .tile canvas{border-radius:3px;outline:2px solid transparent}
-.tile.sel canvas{outline-color:#ffd400}
+.tile.sel canvas{outline-color:#fff}
 .tile span{position:absolute;left:2px;bottom:2px;font-size:9.5px;line-height:1.2;color:#fff;background:rgba(0,0,0,.55);padding:0 3px;border-radius:2px}
 #info{font-size:12px;color:var(--muted)}
 #info b{color:var(--text)}
@@ -81,7 +82,7 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
 .chrow .rng{grid-column:2/4;display:flex;gap:4px;align-items:center}
 .chrow .rng input{flex:1;min-width:0}
 .legend{max-height:180px;overflow:auto;margin-top:6px}
-#loading{position:fixed;inset:0;background:rgba(246,247,249,.96);display:flex;align-items:center;justify-content:center;font-size:15px;z-index:10;flex-direction:column;gap:6px}
+#loading{position:fixed;inset:0;background:rgba(238,240,242,.96);display:flex;align-items:center;justify-content:center;font-size:15px;z-index:10;flex-direction:column;gap:6px}
 .note{background:#fff7e6;border:1px solid #f3d9a6;color:#7a4b00;border-radius:6px;padding:6px 8px;font-size:12px;margin-top:6px}
 .kbd{border:1px solid var(--line);border-radius:3px;padding:0 3px;font-size:11px;background:#fafbfc}
 #help{display:none;position:fixed;right:16px;top:52px;width:420px;max-height:80vh;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.15);padding:12px 14px;z-index:5}
@@ -419,7 +420,8 @@ function drawOverlay() {
   const hl = S.highlight;
   if (hl >= 0 && XV && isFinite(XV[hl]) && isFinite(YV[hl])) {
     const X = sx(XV[hl]), Y = sy(YV[hl]); octx.strokeStyle = "#000"; octx.lineWidth = 2; octx.beginPath(); octx.arc(X, Y, Math.max(7, S.size / 2 + 4), 0, 2 * Math.PI); octx.stroke();
-    octx.strokeStyle = "#ffd400"; octx.lineWidth = 1.2; octx.beginPath(); octx.arc(X, Y, Math.max(7, S.size / 2 + 4), 0, 2 * Math.PI); octx.stroke();
+    // selected cell: a white ring under a dark one, visible on the white plot and on every cluster colour
+    for (const [c, w] of [["#ffffff", 3.5], ["#2b3441", 1.5]]) { octx.strokeStyle = c; octx.lineWidth = w; octx.beginPath(); octx.arc(X, Y, Math.max(7, S.size / 2 + 4), 0, 2 * Math.PI); octx.stroke(); }
   }
 }
 function nearest(mx, my, maxd = 9, ok = null) {
@@ -542,7 +544,7 @@ const hoverTmp = document.createElement("canvas");
 function markerKey(ch) { for (const st of ["mean", "median"]) for (const k of [`${ch}:cell:${st}`, `${ch}:nucleus:${st}`]) if (cols[k]) return k; const c = M.columns.find(c => c.marker === ch); return c ? c.key : null; }
 function renderHover(i) {
   if (i === undefined) i = S.panel; if (i < 0) return; S.panel = i;
-  const cv = $("hoverCv"), ctx = cv.getContext("2d"); ctx.fillStyle = "#14171d"; ctx.fillRect(0, 0, cv.width, cv.height);
+  const cv = $("hoverCv"), ctx = cv.getContext("2d"); ctx.fillStyle = "#3b3e43"; ctx.fillRect(0, 0, cv.width, cv.height);
   const t = thumbOfRow ? thumbOfRow[i] : -1;
   if (t >= 0) { const Sz = M.thumbs.size; hoverTmp.width = hoverTmp.height = Sz; renderThumb(t, hoverTmp.getContext("2d")); ctx.imageSmoothingEnabled = false; ctx.drawImage(hoverTmp, 0, 0, cv.width, cv.height); }
   else { ctx.fillStyle = "#8a90a0"; ctx.font = "12px system-ui,sans-serif"; ctx.textAlign = "center"; ctx.fillText("no thumbnail stored", cv.width / 2, cv.height / 2); }
