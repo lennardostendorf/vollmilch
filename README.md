@@ -108,6 +108,8 @@ transform:
   cofactors: cofactors.csv    # columns marker,cofactor (others ignored); or a mapping {CD3: 20}
 ```
 
+The file may be named in the config before it exists, e.g. right after `vollmilch init`. Until it does, `init`, `inspect`, `segment`, `pixels` and `cofactors` run normally (they don't use cofactors), and `embed`, `report`, `export`, `to_seurat` and `run` stop and say so. Once every sample is segmented, `vollmilch cofactors` saves its suggestions to that file, so the pipeline can go on right away; to change them, save the viewer's table over it. An existing file is never overwritten.
+
 Values well below the cofactor stay near-linear and compressed around 0, values above it are log-scaled. The suggestion is computed per sample (▲ on each ridge); the marker suggestion is the median over samples. The rule depends on the data:
 
 - **Measurable background** (raw or offset intensities): background mode + 3 × background SD, measured on the low side of the histogram peak, where positive cells don't reach. On simulated data this gives the usual values: about 5 for CyTOF-like counts, 1–5 for IMC-like counts, and just above the offset for raw fluorescence. Saturated pixels are ignored. If the tallest peak is not background (a marker on most cells), the viewer warns.

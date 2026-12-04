@@ -128,6 +128,42 @@ def test_config_reads_cofactor_csv(synthetic):
     assert Path(cfg["transform"]["_cofactors_file"]) == (synthetic / "cf.csv").resolve()
 
 
+def test_cofactor_file_not_yet_written(synthetic, capsys):
+    """transform.cofactors may name a file before `vollmilch cofactors` has written it (right after
+    `vollmilch init`): commands that need no cofactors run, the others stop with a message, and
+    `vollmilch cofactors` saves its cell-level suggestions there (never over an existing file)."""
+    from vollmilch.cli import main
+    from vollmilch.config import require_cofactors
+    from vollmilch.pipeline import run_segmentation
+
+    cf = synthetic / "cf_later.csv"
+    cf.unlink(missing_ok=True)
+    path = _config(synthetic, "transform: {cofactor: 5, cofactors: cf_later.csv}\n", out="out_cf_later")
+    cfg = load_config(path)
+    assert cfg["transform"]["_cofactors_missing"] and cofactor(cfg, "CD3") == 5
+    with pytest.raises(ValueError, match="does not exist yet"):
+        require_cofactors(cfg)
+    main(["inspect", str(path)])
+    assert "cf_later.csv does not exist yet" in capsys.readouterr().out
+    for cmd in (["embed", str(path)], ["report", str(path)], ["to_seurat", str(path)], ["run", str(path)]):
+        with pytest.raises(SystemExit, match="cf_later.csv does not exist yet"):
+            main(cmd)
+    # pixel-level suggestions err high: not saved, since a later (cell-level) run would not replace them
+    m = _manifest(run_cofactors(cfg, max_pixels=100_000).read_text())
+    assert m["level"] == "pixels" and not m["cofactors_written"] and not cf.exists()
+    run_segmentation(cfg)
+    m = _manifest(run_cofactors(cfg).read_text())
+    assert m["level"] == "cells" and m["cofactors_written"] and m["cofactors_file"] == "cf_later.csv"
+    sug = {x["name"]: x["suggested"] for x in m["markers"]}
+    assert all(x["current"] == x["suggested"] and x["in_config"] for x in m["markers"])
+    cfg = load_config(path)
+    require_cofactors(cfg)
+    assert cfg["transform"]["cofactors"] == sug
+    cf.write_text("marker,cofactor\nCD3,123\n")  # tuned in the viewer: a rerun leaves it alone
+    m = _manifest(run_cofactors(load_config(path)).read_text())
+    assert not m["cofactors_written"] and read_cofactor_table(cf) == {"CD3": 123}
+
+
 def test_viewer_from_pixels(synthetic):
     shutil.rmtree(synthetic / "out", ignore_errors=True)
     cfg = load_config(_config(synthetic))

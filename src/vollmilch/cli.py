@@ -11,10 +11,18 @@ from . import __version__
 log = logging.getLogger("vollmilch")
 
 
-def _cfg(path):
-    from .config import load_config
+def _cfg(path, cofactors=False):
+    """Load the config; with cofactors=True also require the transform.cofactors file (commands that
+    apply the asinh transform). Config problems end with a message, not a traceback."""
+    from .config import load_config, require_cofactors
 
-    return load_config(path)
+    try:
+        cfg = load_config(path)
+        if cofactors:
+            require_cofactors(cfg)
+    except (ValueError, FileNotFoundError) as e:
+        sys.exit(f"vollmilch: {e}")
+    return cfg
 
 
 PX_LINE = "  # pixel_size_um: 0.5          # required for png_folder; overrides file metadata otherwise\n"
@@ -95,7 +103,10 @@ def cmd_inspect(a):
     else:
         print("\nall configured channels found")
     cof = cfg["transform"].get("cofactors") or {}
-    if cof:
+    if cfg["transform"].get("_cofactors_missing"):
+        print(f"cofactors   {cfg['transform']['_cofactors_file']} does not exist yet: run `vollmilch cofactors "
+              f"{a.config}` once every sample is segmented (embed, report, export and to_seurat need it)")
+    elif cof:
         unknown = [m for m in cof if m not in src.channel_names]
         f = cfg["transform"].get("_cofactors_file")
         print(f"cofactors   {len(cof)} markers" + (f" from {f}" if f else "") + f"; others use {cfg['transform'].get('cofactor', 5)}")
@@ -137,7 +148,7 @@ def cmd_embed(a):
     from .pipeline import load_cells, setup_logging
     from .regions import safe_name
 
-    cfg = _cfg(a.config)
+    cfg = _cfg(a.config, cofactors=True)
     setup_logging(cfg.out, a.verbose)
     df = load_cells(cfg)
     name = a.name or "all"
@@ -164,7 +175,7 @@ def cmd_report(a):
     from .pipeline import setup_logging
     from .report import build_report
 
-    cfg = _cfg(a.config)
+    cfg = _cfg(a.config, cofactors=True)
     setup_logging(None, a.verbose)
     p = build_report(cfg, a.output, gates_path=a.gates, title=a.title)
     print(p)
@@ -174,7 +185,7 @@ def cmd_export(a):
     from .export import export_gates
     from .pipeline import setup_logging
 
-    cfg = _cfg(a.config)
+    cfg = _cfg(a.config, cofactors=True)
     setup_logging(cfg.out, a.verbose)
     d = export_gates(cfg, a.gates, samples=a.samples.split(",") if a.samples else None, only=a.only,
                      measurements=a.measurements, full_path=a.full_path, out_dir=a.output, geometry=not a.no_geometry)
@@ -185,7 +196,7 @@ def cmd_to_seurat(a):
     from .pipeline import setup_logging
     from .seurat import to_seurat
 
-    cfg = _cfg(a.config)
+    cfg = _cfg(a.config, cofactors=True)
     setup_logging(cfg.out, a.verbose)
     print(to_seurat(cfg, out_dir=a.output, gates_path=a.gates, compartment=a.compartment, stat=a.stat,
                     assay=a.assay, samples=a.samples.split(",") if a.samples else None, rds=not a.no_rds))
@@ -196,7 +207,7 @@ def cmd_run(a):
     from .pipeline import load_cells, run_segmentation, setup_logging
     from .report import build_report
 
-    cfg = _cfg(a.config)
+    cfg = _cfg(a.config, cofactors=True)
     setup_logging(cfg.out, a.verbose)
     run_segmentation(cfg, force=a.force)
     if not a.no_embed:
