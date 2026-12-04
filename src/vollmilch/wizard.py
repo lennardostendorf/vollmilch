@@ -6,9 +6,13 @@ The questions (everything not asked keeps the commented default in config.yaml):
   2. nuclear channel             -> segmentation.nuclear_channel (also left out of the embedding)
   3. regions                     -> regions.type / regions.path (GeoJSON files found are offered)
   4. segmentation mode           -> segmentation.mode (+ cyto_channels for mode cells)
+     marker compartments         -> features.compartments, report.compartments (not in mode nuclei)
   5. channels to leave out       -> features.exclude (Blank/Empty/autofluorescence pre-ticked)
   6. spot channels               -> spots.channels
   7. thumbnail channels          -> thumbnails.channels
+  8. asinh cofactor              -> transform.cofactor (one value, suggested from the pixels) or
+                                    transform.cofactors: cofactors.csv (from `vollmilch cofactors`)
+  9. Harmony batch column        -> embedding.batch_key (only if samples.csv has columns besides sample)
 A samples table (samples.csv next to the images) is used when present.
 
 The prompts work in any terminal: arrow keys + space where the terminal allows raw key input
@@ -519,6 +523,16 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
             ui.say("  mode cells needs at least one channel")
         ans["cyto_channels"] = [others[i] for i in sel]
 
+    # 4b. where markers are measured (nuclei mode: the nucleus is the cell)
+    if ans["mode"] != "nuclei":
+        copts = [["nucleus", "cell"], ["cell"], ["nucleus"], ["nucleus", "cell", "cytoplasm"]]
+        cdesc = ["nuclear markers per nucleus, surface/cytoplasmic markers per cell",
+                 "whole cell only (MELC preset): smaller tables",
+                 "nucleus only, e.g. for nuclear markers and FISH",
+                 "also the cytoplasm (cell minus nucleus)"]
+        ci = ui.choice("Measure markers in", [" + ".join(c) for c in copts], 1 if melc else 0, cdesc)
+        ans["compartments"] = copts[ci]
+
     # 5. channels to leave out
     sel = ui.toggle("Channels to leave out of the analysis", chans, [i for i, c in enumerate(chans) if SKIP_RX.search(c)],
                     hint="e.g. Blank, Empty, autofluorescence")
@@ -540,10 +554,46 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
                     hint="each adds ~0.5-1 kB per cell to the report")
     ans["thumbnails"] = [use[i] for i in sel]
 
-    # samples table (silent)
+    # 8. cofactors: one value (suggested from the pixels) or per marker via `vollmilch cofactors`
+    markers = [c for c in use if c != ans["nuclear_channel"]] or use
+    sug = suggest_cofactor(k, path, ans.get("pixel_size_um"), markers)
+    ci = ui.choice("asinh cofactor", ["one value", "per marker"], 0,
+                   [f"one cofactor for all markers (suggested from this image's pixels: {sug:g})",
+                    "suggested per marker by `vollmilch cofactors` after segmenting, saved to cofactors.csv "
+                    "(embed and report wait for it)"])
+    if ci == 0:
+        while True:
+            v = ui.text("Cofactor for asinh(x / cofactor). Typical: ~5 for CyTOF/IMC counts; just above the camera "
+                        "offset for raw fluorescence (often a few hundred in 16-bit images); for background-subtracted "
+                        "images (e.g. MELC) the faintest positive values. Suggested here", f"{sug:g}")
+            try:
+                if float(v) > 0:
+                    ans["cofactor"] = int(float(v)) if float(v).is_integer() else float(v)
+                    break
+            except ValueError:
+                pass
+            ui.say("  a positive number")
+    else:
+        ans["cofactors_file"] = "cofactors.csv"
+
+    # samples table (used when found) and the Harmony batch column
     st = next((f for f in [(path if path.is_dir() else path.parent) / "samples.csv", cwd / "data" / "samples.csv"] if f.is_file()), None)
     if st:
         ans["samples_table"] = _rel(st, base)
+        import pandas as pd
+
+        try:
+            t = pd.read_csv(st, sep=None, engine="python", dtype=str)
+        except Exception as e:  # noqa: BLE001 - a broken table is reported by `vollmilch inspect`/segment
+            ui.say(f"  note: could not read {st.name}: {e}")
+            t = None
+        extra = [c for c in (t.columns if t is not None else []) if c != "sample"]
+        ui.say(f"  using {st.name}" + (f" (columns {', '.join(extra)})" if extra else ""))
+        if extra:
+            bopts = ["sample", *extra, "none"]
+            bdesc = ["correct between samples", *[f"values: {', '.join(sorted(t[c].dropna().unique())[:6])}" for c in extra],
+                     "no batch correction (only the uncorrected UMAP)"]
+            ans["batch_key"] = bopts[ui.choice("Harmony batch column (embedding)", bopts, 0, bdesc)]
 
     # write
     txt = template_text()
@@ -566,9 +616,16 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
     if ans.get("cyto_channels"):
         txt = set_value(txt, "segmentation.cyto_channels", ans["cyto_channels"])
     txt = set_value(txt, "features.exclude", ans["exclude"])
-    if melc:
-        txt = set_value(txt, "features.compartments", ["cell"], "# MELC preset; any of nucleus, cell, cytoplasm")
-        txt = set_value(txt, "report.compartments", ["cell"])
+    if "compartments" in ans:
+        txt = set_value(txt, "features.compartments", ans["compartments"])
+        txt = set_value(txt, "report.compartments", [c for c in ("cell", "nucleus", "cytoplasm") if c in ans["compartments"]])
+    if "cofactor" in ans:
+        txt = set_value(txt, "transform.cofactor", ans["cofactor"], "# all markers; `vollmilch cofactors` suggests per-marker values")
+    else:
+        txt = set_value(txt, "transform.cofactors", ans["cofactors_file"],
+                        "# written by `vollmilch cofactors` once every sample is segmented")
+    if "batch_key" in ans:
+        txt = set_value(txt, "embedding.batch_key", None if ans["batch_key"] == "none" else ans["batch_key"])
     txt = set_value(txt, "embedding.exclude", [ans["nuclear_channel"]], "# nuclear stain left out of UMAP/Leiden")
     txt = set_value(txt, "spots.channels", ans["spots"])
     txt = set_value(txt, "thumbnails.channels", ans["thumbnails"])
@@ -579,8 +636,10 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
     s, sg = cfg["source"], cfg["segmentation"]
     got = {"type": s["type"], "nuclear_channel": sg["nuclear_channel"], "mode": sg["mode"],
            "exclude": cfg["features"]["exclude"], "spots": cfg["spots"]["channels"], "thumbnails": cfg["thumbnails"]["channels"],
-           "regions": cfg["regions"]["type"]}
-    bad = {kk: v for kk, v in got.items() if v != ans[kk]}
+           "regions": cfg["regions"]["type"], "compartments": cfg["features"]["compartments"],
+           "cofactor": cfg["transform"]["cofactor"], "batch_key": cfg["embedding"]["batch_key"] or "none",
+           "cofactors_file": Path(cfg["transform"].get("_cofactors_file") or "").name}
+    bad = {kk: v for kk, v in got.items() if kk in ans and v != ans[kk]}
     if bad:
         raise RuntimeError(f"init wizard wrote {bad} instead of {[ans[kk] for kk in bad]}; please report this")
     ui.say(f"\nwrote {out}")
@@ -594,6 +653,40 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
         ui.say(f"  {len(regs)} sample(s): {', '.join(r.sample for r in regs[:12])}{' ...' if len(regs) > 12 else ''}")
     except Exception as e:  # noqa: BLE001 - a hint, not a failure: the config is written
         ui.say(f"  note: samples not found yet ({e})")
-    ui.say("  Everything else (Cellpose settings, statistics, cofactors, embedding, report size) has defaults;\n"
-           f"  see the comments in {out}. Next: vollmilch inspect {out}, then vollmilch segment {out}")
+    nxt = f"vollmilch inspect {out}, then vollmilch segment {out}"
+    if "cofactors_file" in ans:
+        nxt += f", then vollmilch cofactors {out}"
+    ui.say("  Everything else (Cellpose settings, statistics, embedding, report size, spot parameters) has defaults;\n"
+           f"  see the comments in {out}. Next: {nxt}")
     return ans
+
+
+def suggest_cofactor(kind, path, px, markers, n_channels=8, window=1024) -> float:
+    """One cofactor for all markers from a central window of the first image: per channel the
+    background rule of `vollmilch cofactors` (or the 1st percentile of the positive values in
+    background-subtracted images), median over up to n_channels markers. 5 if nothing usable."""
+    import numpy as np
+
+    from .cofactors import p1_positive, sig2, suggest
+
+    try:
+        src = _open(kind, path, px or (1.0 if kind == "png_folder" else None))
+    except Exception:  # noqa: BLE001 - a default is enough here
+        return 5.0
+    try:
+        im = src.images[0]
+        h, w = min(window, im.height), min(window, im.width)
+        y0, x0 = (im.height - h) // 2, (im.width - w) // 2
+        step = max(1, len(markers) // n_channels)
+        vals = []
+        for ch in markers[::step][:n_channels]:
+            v = src.read(im.name, ch, (y0, y0 + h, x0, x0 + w)).astype(np.float64).ravel()
+            s = suggest(v)
+            c = p1_positive(v) if s["background_removed"] else s["cofactor"]
+            if np.isfinite(c) and c > 0:
+                vals.append(c)
+    except Exception:  # noqa: BLE001
+        vals = []
+    finally:
+        src.close()
+    return float(sig2(float(np.median(vals)))) if vals else 5.0

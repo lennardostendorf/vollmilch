@@ -38,8 +38,10 @@ my_project/
 1. the image file or folder (Tab completes paths; the type is detected, the pixel size read from the file or asked for),
 2. the nuclear channel, picked from the channels it just read,
 3. the regions: whole images, a QuPath GeoJSON (files found next to the images are offered) or a label mask,
-4. the segmentation mode (`nuclei`, `expand`, `cells`; for `cells` the membrane channels),
-5. channels to leave out (Blank, Empty, autofluorescence are pre-ticked), spot channels, and thumbnail channels.
+4. the segmentation mode (`nuclei`, `expand`, `cells`; for `cells` the membrane channels) and where markers are measured (nucleus + cell, cell, nucleus, or also the cytoplasm),
+5. channels to leave out (Blank, Empty, autofluorescence are pre-ticked), spot channels, and thumbnail channels,
+6. the asinh cofactor: one value for all markers (a value suggested from the image's pixels is offered, with typical values for other data), or per-marker values from `vollmilch cofactors` (see Cofactors),
+7. with a `samples.csv` next to the images that has columns besides `sample`: the Harmony batch column (or none).
 
 Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` ticks all or none, Enter confirms (on Windows: type the numbers). Everything else keeps the defaults in the file, with comments to change them later; a `samples.csv` next to the images is used automatically and the nuclear stain is left out of the UMAP. At the end it lists the samples it found. `vollmilch init --mute` writes the plain template instead, to edit by hand (also what happens when input is not a terminal). Relative paths in the config count from the config file. `vollmilch inspect` then checks that the images, channels and regions are found, before anything long runs.
 

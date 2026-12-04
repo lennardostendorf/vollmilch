@@ -122,7 +122,8 @@ def project(tmp_path_factory):
 def test_wizard_qptiff(project):
     out = project / "config.yaml"
     ui = ScriptedPrompter({"Segmentation": "cells", "Membrane": ["PanCK", "NaKATP"], "leave out": ["Ki67"],
-                           "Spot channels": ["CD3"]})
+                           "Spot channels": ["CD3"], "Measure markers in": "nucleus + cell + cytoplasm",
+                           "asinh cofactor": "per marker", "Harmony batch": "batch"})
     ans = run_wizard(out, ui, cwd=project)
     # defaults offered: the only image in data/, DAPI, the GeoJSON found next to it
     assert ans["path"] == "data/slide.qptiff" and ans["nuclear_channel"] == "DAPI"
@@ -139,6 +140,35 @@ def test_wizard_qptiff(project):
     assert "Cellpose model name or path" in out.read_text()  # template comments kept
     # no pixel-size question: the qptiff has it
     assert not any("Pixel size" in q for q in ui.asked)
+    # compartments, per-marker cofactors (file comes later), batch column from samples.csv
+    assert cfg["features"]["compartments"] == ["nucleus", "cell", "cytoplasm"]
+    assert cfg["report"]["compartments"] == ["cell", "nucleus", "cytoplasm"]
+    assert cfg["transform"]["_cofactors_missing"] and cfg["transform"]["_cofactors_file"] == str(project / "cofactors.csv")
+    assert cfg["embedding"]["batch_key"] == "batch"
+    assert any("then vollmilch cofactors" in m for m in ui.log)
+    # 'none' switches Harmony off
+    run_wizard(project / "c2.yaml", ScriptedPrompter({"Regions": "whole images", "Harmony batch": "none"}), cwd=project)
+    assert load_config(project / "c2.yaml")["embedding"]["batch_key"] is None
+
+
+def test_suggest_cofactor(tmp_path):
+    import numpy as np
+    import tifffile
+
+    from vollmilch.wizard import suggest_cofactor
+
+    rng = np.random.default_rng(0)
+    bg = rng.normal(200, 20, (3, 300, 300))  # camera offset 200, noise SD 20 -> about 200 + 3 * 20
+    bg[:, :50, :50] += 3000
+    tifffile.imwrite(tmp_path / "raw.ome.tif", bg.clip(0).astype(np.uint16), ome=True,
+                     metadata={"axes": "CYX", "Channel": {"Name": ["DAPI", "A", "B"]}, "PhysicalSizeX": 0.5})
+    assert 230 <= suggest_cofactor("ome_tiff", tmp_path / "raw.ome.tif", None, ["A", "B"]) <= 300
+    sub = np.zeros((2, 300, 300))  # background-subtracted: 1st percentile of the positive values
+    sub[:, :100, :] = rng.uniform(1000, 5000, (2, 100, 300))
+    tifffile.imwrite(tmp_path / "sub.ome.tif", sub.astype(np.uint16), ome=True,
+                     metadata={"axes": "CYX", "Channel": {"Name": ["DAPI", "A"]}, "PhysicalSizeX": 0.5})
+    assert 1000 <= suggest_cofactor("ome_tiff", tmp_path / "sub.ome.tif", None, ["A"]) <= 1100
+    assert suggest_cofactor("ome_tiff", tmp_path / "missing.ome.tif", None, ["A"]) == 5.0
 
 
 def test_wizard_png_asks_pixel_size_and_melc(tmp_path):
@@ -152,6 +182,9 @@ def test_wizard_png_asks_pixel_size_and_melc(tmp_path):
     assert cfg["source"]["pixel_size_um"] == 0.5 and cfg["regions"]["type"] == "none"
     assert cfg["source"]["path"] == str(tmp_path / "data")
     assert cfg["spots"]["channels"] == [] and cfg["features"]["compartments"] == ["nucleus", "cell"]
+    # one cofactor, suggested from the pixels (synthetic background ~ Poisson(80..120)); no samples.csv: no batch question
+    assert 80 < cfg["transform"]["cofactor"] < 400 and not cfg["transform"].get("_cofactors_file")
+    assert not any("Harmony" in q for q in ui.asked) and cfg["embedding"]["batch_key"] == "sample"
     # MELC preset: the size is offered as default, markers in the cell compartment
     out2 = tmp_path / "melc.yaml"
     ui = ScriptedPrompter({"Image file": "data", "Regions": "whole images"})
