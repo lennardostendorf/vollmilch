@@ -1,0 +1,692 @@
+"""Interactive `vollmilch init`: asks for the image, reads its channels and lets you tick the
+channels for each role in the terminal; everything else gets the template's defaults.
+
+The questions (everything not asked keeps the commented default in config.yaml):
+  1. image file or folder        -> source.type (detected), source.path, pixel size if missing
+  2. nuclear channel             -> segmentation.nuclear_channel (also left out of the embedding)
+  3. regions                     -> regions.type / regions.path (GeoJSON files found are offered)
+  4. segmentation mode           -> segmentation.mode (+ cyto_channels for mode cells)
+     marker compartments         -> features.compartments, report.compartments (not in mode nuclei)
+  5. channels to leave out       -> features.exclude (Blank/Empty/autofluorescence pre-ticked)
+  6. spot channels               -> spots.channels
+  7. thumbnail channels          -> thumbnails.channels
+  8. asinh cofactor              -> transform.cofactor (one value, suggested from the pixels) or
+                                    transform.cofactors: cofactors.csv (from `vollmilch cofactors`)
+  9. Harmony batch column        -> embedding.batch_key (only if samples.csv has columns besides sample)
+A samples table (samples.csv next to the images) is used when present.
+
+The prompts work in any terminal: arrow keys + space where the terminal allows raw key input
+(macOS, Linux), numbered lists otherwise (e.g. Windows). Tests drive the flow with a scripted
+prompter."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+import yaml
+
+NUCLEAR_RX = re.compile(r"^(dapi|hoechst|dna\d*|nuclei|nucleus|draq5|sytox|ir191|ir193|h3)\b", re.I)
+SKIP_RX = re.compile(r"blank|empty|autofluo|^af\d*$|^bg\b|background|^none$|^ch\d+$|unused", re.I)
+SPOT_RX = re.compile(r"xist|fish|rnascope|smfish|probe|mrna|\brna\b", re.I)
+MEMBRANE_RX = re.compile(r"na.?k|atpase|pan.?ck|e.?cad|cd45\b|cd44|hla|wga|b.?catenin|beta.?catenin|vimentin|cd298", re.I)
+IMAGE_EXT = (".qptiff", ".ome.tif", ".ome.tiff", ".tif", ".tiff")
+
+
+# ---------------------------------------------------------------------------- prompts
+class Prompter:
+    """text / choice / toggle / confirm; subclasses do the terminal work."""
+
+    def say(self, msg=""):
+        print(msg)
+
+    def text(self, question, default=None, path=False) -> str:
+        raise NotImplementedError
+
+    def choice(self, question, options, default=0, descriptions=None) -> int:
+        raise NotImplementedError
+
+    def toggle(self, question, options, selected=(), hint=None) -> list[int]:
+        raise NotImplementedError
+
+    def confirm(self, question, default=False) -> bool:
+        a = self.text(f"{question} [{'Y/n' if default else 'y/N'}]", "").strip().lower()
+        return default if not a else a.startswith("y")
+
+
+def _path_completer():
+    try:
+        import readline
+    except ImportError:  # Windows without pyreadline
+        return None
+    import glob
+
+    def complete(text, state):
+        p = os.path.expanduser(text)
+        hits = [h + ("/" if os.path.isdir(h) else "") for h in sorted(glob.glob(p + "*"))]
+        return hits[state] if state < len(hits) else None
+
+    readline.set_completer_delims(" \t\n")
+    readline.set_completer(complete)
+    readline.parse_and_bind("bind ^I rl_complete" if "libedit" in (readline.__doc__ or "") else "tab: complete")
+    return readline
+
+
+class PlainPrompter(Prompter):
+    """Numbered lists and typed answers: works everywhere, also when input is piped."""
+
+    def text(self, question, default=None, path=False):
+        rl = _path_completer() if path else None
+        try:
+            a = input(f"? {question}" + (f" [{default}]" if default not in (None, "") else "") + ": ").strip()
+        finally:
+            if rl:
+                rl.set_completer(None)
+        return a or (default or "")
+
+    def _list(self, options, marks):
+        w = max(len(o) for o in options) + 9
+        cols = max(1, min(4, shutil.get_terminal_size((100, 24)).columns // w))
+        rows = -(-len(options) // cols)
+        for r in range(rows):
+            print("  " + "".join(f"{marks[i]}{i + 1:>3} {options[i]:<{w - 7}}" for i in range(r, len(options), rows)))
+
+    def choice(self, question, options, default=0, descriptions=None):
+        print(f"? {question}")
+        if descriptions:
+            w = max(len(o) for o in options) + 2
+            for i, (o, d) in enumerate(zip(options, descriptions)):
+                print(f"  {'>' if i == default else ' '}{i + 1:>3} {o:<{w}}{d}")
+        else:
+            self._list(options, [">" if i == default else " " for i in range(len(options))])
+        while True:
+            a = input(f"  number [{default + 1}]: ").strip()
+            if not a:
+                return default
+            if a.isdigit() and 1 <= int(a) <= len(options):
+                return int(a) - 1
+            hits = [i for i, o in enumerate(options) if o.lower() == a.lower()]
+            if hits:
+                return hits[0]
+            print("  please give a number from the list")
+
+    def toggle(self, question, options, selected=(), hint=None):
+        sel = set(selected)
+        print(f"? {question}" + (f"  ({hint})" if hint else ""))
+        while True:
+            self._list(options, ["*" if i in sel else " " for i in range(len(options))])
+            a = input("  toggle numbers (e.g. 2 5-7), a = all, n = none, Enter = done: ").strip().lower()
+            if not a:
+                return sorted(sel)
+            if a in ("a", "all"):
+                sel = set(range(len(options)))
+                continue
+            if a in ("n", "none"):
+                sel = set()
+                continue
+            for part in re.split(r"[ ,]+", a):
+                m = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
+                if not m:
+                    print(f"  ignored {part!r}")
+                    continue
+                lo, hi = int(m.group(1)), int(m.group(2) or m.group(1))
+                for i in range(lo - 1, min(hi, len(options))):
+                    if i >= 0:
+                        sel ^= {i}
+
+
+class TerminalPrompter(PlainPrompter):
+    """Arrow keys / space / Enter in raw (cbreak) mode; macOS and Linux terminals."""
+
+    REV, DIM, GRN, OFF = "\x1b[7m", "\x1b[2m", "\x1b[32m", "\x1b[0m"
+
+    @staticmethod
+    def available() -> bool:
+        try:
+            import termios  # noqa: F401
+            import tty  # noqa: F401
+        except ImportError:
+            return False
+        return sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM", "") not in ("", "dumb")
+
+    def _keys(self):
+        import termios
+        import tty
+
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
+        try:
+            while True:
+                b = os.read(fd, 16).decode(errors="ignore")
+                for k in self._parse(b):
+                    yield k
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+    @staticmethod
+    def _parse(b):
+        arrows = {"\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left",
+                  "\x1bOA": "up", "\x1bOB": "down", "\x1bOC": "right", "\x1bOD": "left"}
+        i = 0
+        while i < len(b):
+            if b[i] == "\x1b" and b[i:i + 3] in arrows:
+                yield arrows[b[i:i + 3]]
+                i += 3
+                continue
+            c = b[i]
+            i += 1
+            if c in "\r\n":
+                yield "enter"
+            elif c == " ":
+                yield "space"
+            elif c == "\x1b":
+                continue
+            else:
+                yield {"k": "up", "j": "down", "l": "right", "h": "left"}.get(c, c)
+
+    def _run(self, question, options, sel, multi, cursor, descriptions=None, hint=None):
+        out = sys.stdout
+        tw, th = shutil.get_terminal_size((100, 24))
+        if descriptions:
+            cols, w = 1, max(len(o) for o in options) + 6
+        else:
+            w = max(len(o) for o in options) + 6
+            cols = max(1, min(len(options), (tw - 2) // w))
+        rows = -(-len(options) // cols)
+        maxrows = max(3, th - 5)
+        keys = "↑↓←→ move · space tick · a all/none · Enter done" if multi else "↑↓←→ move · Enter choose"
+        head = f"{self.GRN}?{self.OFF} {question}  {self.DIM}({hint + ' · ' if hint else ''}{keys}){self.OFF}"
+        drawn = 0
+        top = 0
+        out.write("\x1b[?25l")
+        gen = self._keys()
+        try:
+            while True:
+                r = cursor // cols
+                top = min(max(top, r - maxrows + 1), r)
+                lines = [head]
+                for rr in range(top, min(rows, top + maxrows)):
+                    cells = []
+                    for cc in range(cols):
+                        i = rr * cols + cc
+                        if i >= len(options):
+                            break
+                        mark = ("[x]" if i in sel else "[ ]") if multi else ("(•)" if i in sel else "( )")
+                        txt = f"{mark} {options[i]}"
+                        if descriptions:
+                            txt = f"{txt:<{w}}{self.DIM if i != cursor else ''}{descriptions[i]}"
+                        else:
+                            txt = f"{txt:<{w - 1}}"
+                        cells.append(f"{self.REV}{txt}{self.OFF}" if i == cursor else txt)
+                    lines.append("  " + " ".join(cells) + self.OFF)
+                if rows > maxrows:
+                    lines.append(f"  {self.DIM}rows {top + 1}-{min(rows, top + maxrows)} of {rows}{self.OFF}")
+                if drawn:
+                    out.write(f"\x1b[{drawn}A\r")
+                out.write("\x1b[J" + "\n".join(lines) + "\n")
+                out.flush()
+                drawn = len(lines)
+                k = next(gen)
+                if k == "up":
+                    cursor = cursor - cols if cursor - cols >= 0 else cursor
+                elif k == "down":
+                    cursor = cursor + cols if cursor + cols < len(options) else cursor
+                elif k == "left":
+                    cursor = max(0, cursor - 1)
+                elif k == "right":
+                    cursor = min(len(options) - 1, cursor + 1)
+                elif k == "space" and multi:
+                    sel ^= {cursor}
+                elif k == "a" and multi:
+                    sel = set() if len(sel) == len(options) else set(range(len(options)))
+                elif k in ("enter", "space"):
+                    if not multi:
+                        sel = {cursor}
+                    break
+        finally:
+            if hasattr(gen, "close"):  # restores the terminal mode
+                gen.close()
+            out.write("\x1b[?25h")
+        out.write(f"\x1b[{drawn}A\r\x1b[J")
+        chosen = [options[i] for i in sorted(sel)]
+        out.write(f"{self.GRN}?{self.OFF} {question}: {', '.join(chosen) if chosen else '(none)'}\n")
+        out.flush()
+        return sel
+
+    def choice(self, question, options, default=0, descriptions=None):
+        return next(iter(self._run(question, options, {default}, False, default, descriptions)))
+
+    def toggle(self, question, options, selected=(), hint=None):
+        sel = set(selected)
+        return sorted(self._run(question, options, sel, True, min(sel) if sel else 0, hint=hint))
+
+
+class ScriptedPrompter(Prompter):
+    """For tests: answers by question keyword (case-sensitive substring); records the questions asked."""
+
+    def __init__(self, answers: dict):
+        self.answers, self.asked, self.log = answers, [], []
+
+    def say(self, msg=""):
+        self.log.append(msg)
+
+    def _get(self, question, default):
+        self.asked.append(question)
+        for k, v in self.answers.items():
+            if k in question:
+                return v
+        return default
+
+    def text(self, question, default=None, path=False):
+        return str(self._get(question, default) or "")
+
+    def choice(self, question, options, default=0, descriptions=None):
+        a = self._get(question, None)
+        return default if a is None else options.index(a)
+
+    def toggle(self, question, options, selected=(), hint=None):
+        a = self._get(question, None)
+        return sorted(selected) if a is None else [options.index(x) for x in a]
+
+    def confirm(self, question, default=False):
+        a = self._get(question, None)
+        return default if a is None else bool(a)
+
+
+def make_prompter() -> Prompter:
+    return TerminalPrompter() if TerminalPrompter.available() else PlainPrompter()
+
+
+# ---------------------------------------------------------------------------- template editing
+def _yv(v) -> str:
+    """A value as YAML flow text, e.g. DAPI, 0.325, [DAPI, 'CD3: T']."""
+    if isinstance(v, (list, tuple)):
+        return yaml.safe_dump(list(v), default_flow_style=True, width=10**6).strip()
+    if v is None:
+        return "null"
+    return yaml.safe_dump([v], default_flow_style=True, width=10**6).strip()[1:-1]
+
+
+def set_value(txt: str, key: str, value, comment: str | None = None) -> str:
+    """Set `section.key` (or a top-level key) in the template text, keeping its comment column.
+    Uncomments a commented-out key. Raises if the key is not in the template."""
+    lines = txt.split("\n")
+    *sec, k = key.split(".")
+    if sec:  # the lines from `section:` to the next top-level line
+        try:
+            lo = next(i for i, l in enumerate(lines) if l.startswith(f"{sec[0]}:")) + 1
+        except StopIteration:
+            raise RuntimeError(f"config template has no section {sec[0]}; update the init wizard") from None
+        hi = next((i for i in range(lo, len(lines)) if re.match(r"^[A-Za-z_]", lines[i])), len(lines))
+        indent = "  "
+    else:
+        lo, hi, indent = 0, len(lines), ""
+    rx = re.compile(rf"^{indent}(#\s*)?{re.escape(k)}:\s*([^#]*?)\s*(#.*)?$")
+    for i in range(lo, hi):
+        m = rx.match(lines[i])
+        if not m:
+            continue
+        old = m.group(3)
+        body = f"{indent}{k}: {_yv(value)}"
+        c = comment if comment is not None else old
+        if c:
+            col = len(lines[i]) - len(old) if old else 0
+            body += " " * max(1, col - len(body)) + (c if c.startswith("#") else f"# {c}")
+        lines[i] = body
+        return "\n".join(lines)
+    raise RuntimeError(f"config template has no key {key}; update the init wizard")
+
+
+def comment_out(txt: str, key: str) -> str:
+    """Turn `  key: value  # comment` of section.key into a commented line (inactive)."""
+    sec, k = key.split(".")
+    lines = txt.split("\n")
+    lo = next(i for i, l in enumerate(lines) if l.startswith(f"{sec}:")) + 1
+    for i in range(lo, len(lines)):
+        if re.match(r"^[A-Za-z_]", lines[i]):
+            break
+        if re.match(rf"^  {re.escape(k)}:", lines[i]):
+            lines[i] = "  # " + lines[i][2:]
+            return "\n".join(lines)
+    raise RuntimeError(f"config template has no key {key}")
+
+
+# ---------------------------------------------------------------------------- detection
+def guess_image(cwd: Path) -> str:
+    """Default answer for the image question: the single image in data/, else data/."""
+    d = cwd / "data"
+    if not d.is_dir():
+        return ""
+    imgs = [f for f in sorted(d.iterdir()) if f.is_file() and f.name.lower().endswith(IMAGE_EXT)]
+    if len(imgs) == 1:
+        return str(imgs[0].relative_to(cwd))
+    return "data"
+
+
+def detect_type(p: Path) -> str:
+    """qptiff | ome_tiff | png_folder for a file or folder; ValueError if nothing usable."""
+    n = p.name.lower()
+    if p.is_file():
+        if n.endswith(".qptiff"):
+            return "qptiff"
+        if n.endswith((".ome.tif", ".ome.tiff", ".tif", ".tiff")):
+            return "ome_tiff"
+        if n.endswith(".png"):
+            raise ValueError(f"{p} is a single PNG: give the folder that holds one PNG per channel")
+        raise ValueError(f"{p}: not a .qptiff, .ome.tif or folder of channel images")
+    if not p.is_dir():
+        raise ValueError(f"{p} does not exist")
+    files = [f for f in p.iterdir() if f.is_file() and not f.name.startswith(".")]
+    names = [f.name.lower() for f in files]
+    if any(x.endswith(".qptiff") for x in names):
+        raise ValueError(f"{p} holds .qptiff files: give one of them (one slide per config)")
+    if any(x.endswith((".ome.tif", ".ome.tiff")) for x in names):
+        return "ome_tiff"
+    if any(x.endswith(".png") for x in names):
+        return "png_folder"
+    tifs = [f for f in files if f.name.lower().endswith((".tif", ".tiff"))]
+    if tifs:  # multichannel TIFFs = images; single-channel TIFFs = one file per channel
+        import tifffile
+
+        with tifffile.TiffFile(tifs[0]) as t:
+            s = t.series[0]
+            multi = len(s.shape) > 2 and min(s.shape[:-2] or (1,)) > 1
+        return "ome_tiff" if multi else "png_folder"
+    subs = [d for d in p.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    for d in subs:
+        if any(f.suffix.lower() in (".png", ".tif", ".tiff") for f in d.iterdir() if f.is_file()):
+            return "png_folder"
+    raise ValueError(f"{p}: no .qptiff, .ome.tif or channel images (PNG/TIFF) found")
+
+
+def _open(kind, path, px=None, out="vollmilch_out"):
+    from .sources import open_source
+
+    return open_source({"source": {"type": kind, "path": str(path), "pixel_size_um": px,
+                                   "channel_name_regex": None, "channel_names": None}, "output": out})
+
+
+def _rel(p: Path, base: Path) -> str:
+    p = Path(os.path.abspath(p))
+    try:
+        r = os.path.relpath(p, base)
+    except ValueError:  # other drive on Windows
+        return str(p)
+    return str(p) if r.startswith(".." + os.sep + "..") else r
+
+
+# ---------------------------------------------------------------------------- the flow
+def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None = None) -> dict:
+    """Ask the questions, write `out`, return the answers (for tests and the summary)."""
+    from .config import load_config, template_text
+
+    cwd = Path(cwd or os.getcwd()).resolve()
+    base = Path(os.path.abspath(out)).parent
+    ans: dict = {}
+    ui.say("vollmilch init: a few questions about your images; all other settings get defaults that you can\n"
+           "change later in the config file. (Ctrl-C aborts; `vollmilch init --mute` writes the plain template.)\n")
+
+    # 1. image
+    while True:
+        p = ui.text("Image file or folder (Tab completes)", guess_image(cwd) or None, path=True)
+        if not p:
+            continue
+        path = Path(os.path.expanduser(p))
+        path = path if path.is_absolute() else cwd / path
+        try:
+            k = kind or detect_type(path)
+            px = None
+            try:
+                src = _open(k, path)  # a pixel size in the file wins; --melc only changes the default asked for
+            except ValueError as e:
+                if "pixel size" not in str(e) and "pixel_size_um" not in str(e):
+                    raise
+                src = _open(k, path, 1.0)  # read the channels first; ask the size below
+                px = "ask"
+            break
+        except (ValueError, FileNotFoundError, NotADirectoryError, KeyError) as e:
+            ui.say(f"  {e}")
+    ans["type"], ans["path"] = k, _rel(path, base)
+    if px == "ask":
+        while True:
+            v = ui.text("Pixel size in µm (not in the image metadata)", "0.325" if melc else None)
+            try:
+                px = float(v)
+                if px > 0:
+                    break
+            except ValueError:
+                pass
+            ui.say("  a positive number, e.g. 0.5")
+        ans["pixel_size_um"] = px
+    chans = list(src.channel_names)
+    ims = src.images
+    ui.say(f"  {k}: {len(ims)} image{'s' if len(ims) != 1 else ''} ({ims[0].width} x {ims[0].height} px"
+           f"{', ...' if len(ims) > 1 else ''}), {len(chans)} channels, "
+           f"{ans.get('pixel_size_um', src.pixel_size_um):.4g} µm/px")
+    src.close()
+
+    # 2. nuclear channel
+    nuc_default = next((i for i, c in enumerate(chans) if NUCLEAR_RX.match(c)), 0)
+    ans["nuclear_channel"] = chans[ui.choice("Nuclear channel (segmentation)", chans, nuc_default)]
+
+    # 3. regions
+    found = sorted({f for d in {path if path.is_dir() else path.parent, cwd / "data"} if d.is_dir()
+                    for f in d.glob("*.geojson")})
+    opts = ["whole images", "QuPath GeoJSON", "label mask image"]
+    desc = ["analyse every image as a whole (one sample per image)",
+            "annotations exported from QuPath; one sample per annotation" + (f" ({len(found)} file(s) found)" if found else ""),
+            "an image of the same size; one sample per non-zero label"]
+    r = ui.choice("Regions to analyse", opts, 1 if found else 0, desc)
+    ans["regions"] = ["none", "geojson", "label_image"][r]
+    if r == 1:
+        if len(ims) > 1:
+            d = _rel(found[0].parent if found else (cwd / "data"), base)
+            g = ui.text("GeoJSON per image: path with {image} for the image name", f"{d}/{{image}}.geojson", path=True)
+        elif len(found) > 1:
+            g = str(found[ui.choice("GeoJSON file", [_rel(f, cwd) for f in found], 0)])
+        else:
+            g = ui.text("GeoJSON file (QuPath: File > Export objects as GeoJSON)", _rel(found[0], cwd) if found else None, path=True)
+        gp = Path(os.path.expanduser(g))
+        gp = gp if gp.is_absolute() else cwd / gp
+        ans["regions_path"] = _rel(gp, base) if "{image}" not in g else g
+        if gp.is_file():
+            from .regions import read_geojson_regions
+
+            try:
+                names = [n for n, _ in read_geojson_regions(str(gp))]
+                ui.say(f"  {len(names)} region(s): {', '.join(names[:12])}{' ...' if len(names) > 12 else ''}")
+            except ValueError as e:
+                ui.say(f"  note: {e}")
+        elif "{image}" not in g:
+            ui.say(f"  note: {gp} does not exist yet; export it from QuPath before `vollmilch segment`")
+    elif r == 2:
+        g = ui.text("Mask image (use {image} for several images)", None, path=True)
+        gp = Path(os.path.expanduser(g))
+        ans["regions_path"] = g if "{image}" in g else _rel(gp if gp.is_absolute() else cwd / gp, base)
+
+    # 4. segmentation
+    modes = ["nuclei", "expand", "cells"]
+    mdesc = ["nuclei only (cell = nucleus): nuclear markers, FISH spots",
+             "nuclei + a 3 µm ring, like QuPath's cell expansion",
+             "nuclei and whole cells from membrane markers (Cellpose-SAM)"]
+    ans["mode"] = modes[ui.choice("Segmentation", modes, 1, mdesc)]
+    others = [c for c in chans if c != ans["nuclear_channel"]]
+    if ans["mode"] == "cells":
+        pre = [i for i, c in enumerate(others) if MEMBRANE_RX.search(c)]
+        while True:
+            sel = ui.toggle("Membrane/cytoplasm channels for cell segmentation", others, pre)
+            if sel:
+                break
+            ui.say("  mode cells needs at least one channel")
+        ans["cyto_channels"] = [others[i] for i in sel]
+
+    # 4b. where markers are measured (nuclei mode: the nucleus is the cell)
+    if ans["mode"] != "nuclei":
+        copts = [["nucleus", "cell"], ["cell"], ["nucleus"], ["nucleus", "cell", "cytoplasm"]]
+        cdesc = ["nuclear markers per nucleus, surface/cytoplasmic markers per cell",
+                 "whole cell only (MELC preset): smaller tables",
+                 "nucleus only, e.g. for nuclear markers and FISH",
+                 "also the cytoplasm (cell minus nucleus)"]
+        ci = ui.choice("Measure markers in", [" + ".join(c) for c in copts], 1 if melc else 0, cdesc)
+        ans["compartments"] = copts[ci]
+
+    # 5. channels to leave out
+    sel = ui.toggle("Channels to leave out of the analysis", chans, [i for i, c in enumerate(chans) if SKIP_RX.search(c)],
+                    hint="e.g. Blank, Empty, autofluorescence")
+    ans["exclude"] = [chans[i] for i in sel]
+    if ans["nuclear_channel"] in ans["exclude"]:
+        ans["exclude"].remove(ans["nuclear_channel"])
+        ui.say(f"  {ans['nuclear_channel']} is the nuclear channel: kept")
+    use = [c for c in chans if c not in ans["exclude"]]
+
+    # 6. spots
+    sel = ui.toggle("Spot channels (RNA FISH such as XIST, punctate stains)", use,
+                    [i for i, c in enumerate(use) if SPOT_RX.search(c)], hint="none: no spot detection")
+    ans["spots"] = [use[i] for i in sel]
+
+    # 7. thumbnails
+    pre = [use.index(ans["nuclear_channel"])] + [use.index(c) for c in ans["spots"] if c in use]
+    pre += [use.index(c) for c in ans.get("cyto_channels", []) if c in use][: max(0, 4 - len(pre))]
+    sel = ui.toggle("Thumbnail channels (cell gallery in the report)", use, sorted(set(pre)),
+                    hint="each adds ~0.5-1 kB per cell to the report")
+    ans["thumbnails"] = [use[i] for i in sel]
+
+    # 8. cofactors: one value (suggested from the pixels) or per marker via `vollmilch cofactors`
+    markers = [c for c in use if c != ans["nuclear_channel"]] or use
+    sug = suggest_cofactor(k, path, ans.get("pixel_size_um"), markers)
+    ci = ui.choice("asinh cofactor", ["one value", "per marker"], 0,
+                   [f"one cofactor for all markers (suggested from this image's pixels: {sug:g})",
+                    "suggested per marker by `vollmilch cofactors` after segmenting, saved to cofactors.csv "
+                    "(embed and report wait for it)"])
+    if ci == 0:
+        while True:
+            v = ui.text("Cofactor for asinh(x / cofactor). Typical: ~5 for CyTOF/IMC counts; just above the camera "
+                        "offset for raw fluorescence (often a few hundred in 16-bit images); for background-subtracted "
+                        "images (e.g. MELC) the faintest positive values. Suggested here", f"{sug:g}")
+            try:
+                if float(v) > 0:
+                    ans["cofactor"] = int(float(v)) if float(v).is_integer() else float(v)
+                    break
+            except ValueError:
+                pass
+            ui.say("  a positive number")
+    else:
+        ans["cofactors_file"] = "cofactors.csv"
+
+    # samples table (used when found) and the Harmony batch column
+    st = next((f for f in [(path if path.is_dir() else path.parent) / "samples.csv", cwd / "data" / "samples.csv"] if f.is_file()), None)
+    if st:
+        ans["samples_table"] = _rel(st, base)
+        import pandas as pd
+
+        try:
+            t = pd.read_csv(st, sep=None, engine="python", dtype=str)
+        except Exception as e:  # noqa: BLE001 - a broken table is reported by `vollmilch inspect`/segment
+            ui.say(f"  note: could not read {st.name}: {e}")
+            t = None
+        extra = [c for c in (t.columns if t is not None else []) if c != "sample"]
+        ui.say(f"  using {st.name}" + (f" (columns {', '.join(extra)})" if extra else ""))
+        if extra:
+            bopts = ["sample", *extra, "none"]
+            bdesc = ["correct between samples", *[f"values: {', '.join(sorted(t[c].dropna().unique())[:6])}" for c in extra],
+                     "no batch correction (only the uncorrected UMAP)"]
+            ans["batch_key"] = bopts[ui.choice("Harmony batch column (embedding)", bopts, 0, bdesc)]
+
+    # write
+    txt = template_text()
+    if melc:
+        txt = txt.replace("# vollmilch configuration\n", "# vollmilch configuration (MELC preset: vollmilch init --melc)\n", 1)
+    txt = set_value(txt, "project", re.sub(r"\W+", "_", base.name).strip("_") or "my_project")
+    txt = set_value(txt, "source.type", k, "# qptiff | png_folder | ome_tiff (detected)")
+    txt = set_value(txt, "source.path", ans["path"], "")
+    if "pixel_size_um" in ans:
+        txt = set_value(txt, "source.pixel_size_um", ans["pixel_size_um"], "# overrides file metadata")
+    txt = set_value(txt, "regions.type", ans["regions"])
+    if ans["regions"] == "none":
+        txt = comment_out(txt, "regions.path")
+    else:
+        txt = set_value(txt, "regions.path", ans["regions_path"])
+    if "samples_table" in ans:
+        txt = set_value(txt, "samples_table", ans["samples_table"])
+    txt = set_value(txt, "segmentation.mode", ans["mode"])
+    txt = set_value(txt, "segmentation.nuclear_channel", ans["nuclear_channel"])
+    if ans.get("cyto_channels"):
+        txt = set_value(txt, "segmentation.cyto_channels", ans["cyto_channels"])
+    txt = set_value(txt, "features.exclude", ans["exclude"])
+    if "compartments" in ans:
+        txt = set_value(txt, "features.compartments", ans["compartments"])
+        txt = set_value(txt, "report.compartments", [c for c in ("cell", "nucleus", "cytoplasm") if c in ans["compartments"]])
+    if "cofactor" in ans:
+        txt = set_value(txt, "transform.cofactor", ans["cofactor"], "# all markers; `vollmilch cofactors` suggests per-marker values")
+    else:
+        txt = set_value(txt, "transform.cofactors", ans["cofactors_file"],
+                        "# written by `vollmilch cofactors` once every sample is segmented")
+    if "batch_key" in ans:
+        txt = set_value(txt, "embedding.batch_key", None if ans["batch_key"] == "none" else ans["batch_key"])
+    txt = set_value(txt, "embedding.exclude", [ans["nuclear_channel"]], "# nuclear stain left out of UMAP/Leiden")
+    txt = set_value(txt, "spots.channels", ans["spots"])
+    txt = set_value(txt, "thumbnails.channels", ans["thumbnails"])
+    Path(out).write_text(txt, encoding="utf-8")
+
+    # check: the file loads and says what was answered
+    cfg = load_config(out)
+    s, sg = cfg["source"], cfg["segmentation"]
+    got = {"type": s["type"], "nuclear_channel": sg["nuclear_channel"], "mode": sg["mode"],
+           "exclude": cfg["features"]["exclude"], "spots": cfg["spots"]["channels"], "thumbnails": cfg["thumbnails"]["channels"],
+           "regions": cfg["regions"]["type"], "compartments": cfg["features"]["compartments"],
+           "cofactor": cfg["transform"]["cofactor"], "batch_key": cfg["embedding"]["batch_key"] or "none",
+           "cofactors_file": Path(cfg["transform"].get("_cofactors_file") or "").name}
+    bad = {kk: v for kk, v in got.items() if kk in ans and v != ans[kk]}
+    if bad:
+        raise RuntimeError(f"init wizard wrote {bad} instead of {[ans[kk] for kk in bad]}; please report this")
+    ui.say(f"\nwrote {out}")
+    try:
+        from .regions import get_regions
+        from .sources import open_source
+
+        src = open_source(cfg)
+        regs = get_regions(cfg, src)
+        src.close()
+        ui.say(f"  {len(regs)} sample(s): {', '.join(r.sample for r in regs[:12])}{' ...' if len(regs) > 12 else ''}")
+    except Exception as e:  # noqa: BLE001 - a hint, not a failure: the config is written
+        ui.say(f"  note: samples not found yet ({e})")
+    nxt = f"vollmilch inspect {out}, then vollmilch segment {out}"
+    if "cofactors_file" in ans:
+        nxt += f", then vollmilch cofactors {out}"
+    ui.say("  Everything else (Cellpose settings, statistics, embedding, report size, spot parameters) has defaults;\n"
+           f"  see the comments in {out}. Next: {nxt}")
+    return ans
+
+
+def suggest_cofactor(kind, path, px, markers, n_channels=8, window=1024) -> float:
+    """One cofactor for all markers from a central window of the first image: per channel the
+    background rule of `vollmilch cofactors` (or the 1st percentile of the positive values in
+    background-subtracted images), median over up to n_channels markers. 5 if nothing usable."""
+    import numpy as np
+
+    from .cofactors import p1_positive, sig2, suggest
+
+    try:
+        src = _open(kind, path, px or (1.0 if kind == "png_folder" else None))
+    except Exception:  # noqa: BLE001 - a default is enough here
+        return 5.0
+    try:
+        im = src.images[0]
+        h, w = min(window, im.height), min(window, im.width)
+        y0, x0 = (im.height - h) // 2, (im.width - w) // 2
+        step = max(1, len(markers) // n_channels)
+        vals = []
+        for ch in markers[::step][:n_channels]:
+            v = src.read(im.name, ch, (y0, y0 + h, x0, x0 + w)).astype(np.float64).ravel()
+            s = suggest(v)
+            c = p1_positive(v) if s["background_removed"] else s["cofactor"]
+            if np.isfinite(c) and c > 0:
+                vals.append(c)
+    except Exception:  # noqa: BLE001
+        vals = []
+    finally:
+        src.close()
+    return float(sig2(float(np.median(vals)))) if vals else 5.0

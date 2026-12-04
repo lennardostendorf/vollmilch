@@ -38,9 +38,27 @@ def _sub(txt: str, old: str, new: str) -> str:
 
 
 def cmd_init(a):
+    out = Path(a.output)
+    interactive = not a.mute and sys.stdin.isatty()
+    if not a.mute and not interactive:
+        print("input is not a terminal: writing the template (same as vollmilch init --mute)")
+    if interactive:
+        from .wizard import make_prompter, run_wizard
+
+        ui = make_prompter()
+        if out.exists() and not a.force and not ui.confirm(f"{out} exists. Overwrite it?", False):
+            sys.exit("nothing written")
+        try:
+            run_wizard(out, ui, melc=a.melc, kind=a.type)
+        except KeyboardInterrupt:
+            sys.exit("\naborted; nothing written" if not out.exists() else "\naborted")
+        return
+    write_template(a, out)
+
+
+def write_template(a, out: Path):
     from .config import template_text
 
-    out = Path(a.output)
     if out.exists() and not a.force:
         sys.exit(f"{out} exists (use --force to overwrite)")
     kind = a.type or ("png_folder" if a.melc else "qptiff")
@@ -89,7 +107,8 @@ def cmd_inspect(a):
         area = r.mask().sum() * src.pixel_size_um**2 / 1e6 if a.area else None
         print(f"  {r.sample:30s} image {r.image}  bbox {w} x {h} px" + (f"  {area:.2f} mm²" if area is not None else ""))
     seg = cfg["segmentation"]
-    need = [seg["nuclear_channel"], *seg.get("cyto_channels", []), *(cfg["thumbnails"].get("channels") or [])]
+    need = [seg["nuclear_channel"], *seg.get("cyto_channels", []), *(cfg["thumbnails"].get("channels") or []),
+            *(cfg["spots"].get("channels") or [])]
     if cfg["features"]["channels"] not in ("all", None):
         need += list(cfg["features"]["channels"])
     bad = []
@@ -188,7 +207,8 @@ def cmd_export(a):
     cfg = _cfg(a.config, cofactors=True)
     setup_logging(cfg.out, a.verbose)
     d = export_gates(cfg, a.gates, samples=a.samples.split(",") if a.samples else None, only=a.only,
-                     measurements=a.measurements, full_path=a.full_path, out_dir=a.output, geometry=not a.no_geometry)
+                     measurements=a.measurements, full_path=a.full_path, out_dir=a.output, geometry=not a.no_geometry,
+                     spots=a.spots)
     print(d)
 
 
@@ -228,12 +248,16 @@ def main(argv=None):
         s.set_defaults(fn=fn)
         return s
 
-    s = add("init", cmd_init, "write a commented config template", config=False)
+    s = add("init", cmd_init, "write config.yaml: asks for the image and lets you pick channels (--mute: plain template)",
+            config=False)
     s.add_argument("-o", "--output", default="config.yaml")
+    s.add_argument("--mute", action="store_true",
+                   help="no questions: write the commented template to edit by hand")
     s.add_argument("--type", choices=["qptiff", "png_folder", "ome_tiff"],
-                   help="image source (default: qptiff, or png_folder with --melc)")
+                   help="image source (default: detected from the image; with --mute qptiff, or png_folder with --melc)")
     s.add_argument("--melc", action="store_true",
-                   help=f"MELC preset: png_folder (unless --type), {MELC_PIXEL_SIZE_UM} µm/px, markers measured in the cell compartment")
+                   help=f"MELC preset: markers measured in the cell compartment, {MELC_PIXEL_SIZE_UM} µm/px (asked only if the "
+                        f"files have no pixel size); with --mute also png_folder unless --type")
     s.add_argument("--force", action="store_true")
 
     s = add("inspect", cmd_inspect, "show channels, pixel size and samples; check the config")
@@ -280,6 +304,7 @@ def main(argv=None):
     s.add_argument("--measurements", choices=["none", "markers", "all"], default="markers")
     s.add_argument("--full-path", action="store_true", help="QuPath class = 'Parent: Child' (derived classes)")
     s.add_argument("--no-geometry", action="store_true", help="only the CSV tables")
+    s.add_argument("--spots", action="store_true", help="also write the detected spots: <image>_spots.geojson")
     s.add_argument("-o", "--output", help="output folder (default: <output>/export/<gates name>)")
 
     s = add("to_seurat", cmd_to_seurat, "Seurat object (seurat.rds, if R with Seurat is installed) or the matrix files to build one")

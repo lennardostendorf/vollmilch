@@ -17,7 +17,13 @@ log = logging.getLogger("vollmilch")
 
 BLOCK = 1024
 STATS = ("median", "mean", "max", "p90", "sd")
-ORDER_STATS = ("median", "max", "p90")  # need the pixels of each object sorted
+ORDER_STATS = ("median", "max", "p90")  # need the pixels of each object sorted; so does any pNN
+
+
+def is_percentile(stat: str) -> bool:
+    """p1 ... p99 (e.g. p90, p99): nearest-rank-below percentile of the object's pixels."""
+    s = str(stat)
+    return len(s) in (2, 3) and s[0] == "p" and s[1:].isdigit() and 1 <= int(s[1:]) <= 99 and s[1] != "0"
 
 
 def _blocks(H, block=BLOCK):
@@ -158,8 +164,8 @@ class SortedIndex:
             if st.size:
                 if name == "max":
                     r[ok] = vs[st + cnt - 1]
-                elif name == "p90":
-                    r[ok] = vs[st + np.floor(0.9 * (cnt - 1)).astype(np.int64)]
+                elif is_percentile(name):  # nearest rank below, e.g. p90
+                    r[ok] = vs[st + np.floor(int(name[1:]) / 100 * (cnt - 1)).astype(np.int64)]
                 elif name == "median":
                     r[ok] = (vs[st + (cnt - 1) // 2].astype(np.float64) + vs[st + cnt // 2]) / 2
             out[name] = r
@@ -213,7 +219,7 @@ def extract_features(source, region, nuc, cell, cfg, rng=None):
     if mode == "nuclei":
         comps = ["nucleus"] if any(c in comps for c in ("nucleus", "cell")) else []
     stats = list(fc["stats"])
-    order = [st for st in stats if st in ORDER_STATS]
+    order = [st for st in stats if st in ORDER_STATS or is_percentile(st)]
 
     def comp_block(name, a, b):
         if name == "nucleus":

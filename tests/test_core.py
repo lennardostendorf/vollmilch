@@ -100,7 +100,7 @@ def test_order_stats_match_numpy(dtype):
     lab = rng.integers(0, 40, (120, 130)).astype(np.uint32)
     lab[lab == 7] = 0  # an id without pixels: NaN
     img = (rng.random(lab.shape) * 60000 if dtype != np.uint8 else rng.integers(0, 255, lab.shape)).astype(dtype)
-    got = SortedIndex(lab, 39).order_stats(img.ravel(), ["median", "p90", "max"])
+    got = SortedIndex(lab, 39).order_stats(img.ravel(), ["median", "p90", "max", "p99", "p5"])
     for oid in range(1, 40):
         v = np.sort(img[lab == oid].astype(np.float64))
         if not v.size:
@@ -109,3 +109,18 @@ def test_order_stats_match_numpy(dtype):
         assert got["median"][oid - 1] == np.median(v)
         assert got["max"][oid - 1] == v[-1]
         assert got["p90"][oid - 1] == v[int(np.floor(0.9 * (v.size - 1)))]
+        assert got["p99"][oid - 1] == v[int(np.floor(0.99 * (v.size - 1)))]
+        assert got["p5"][oid - 1] == v[int(np.floor(0.05 * (v.size - 1)))]
+
+
+def test_percentile_stats_in_config(tmp_path):
+    from vollmilch.config import load_config
+    from vollmilch.features import is_percentile
+
+    assert [is_percentile(s) for s in ("p90", "p99", "p5", "p0", "p100", "p05", "mean")] == [True] * 3 + [False] * 4
+    p = tmp_path / "c.yaml"
+    p.write_text("source: {type: qptiff, path: x.qptiff}\nfeatures: {stats: [mean, p99]}\n")
+    assert load_config(p)["features"]["stats"] == ["mean", "p99"]
+    p.write_text("source: {type: qptiff, path: x.qptiff}\nfeatures: {stats: [p100]}\n")
+    with pytest.raises(ValueError, match="unknown stat"):
+        load_config(p)

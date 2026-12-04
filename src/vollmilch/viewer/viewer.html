@@ -120,7 +120,8 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
   </section>
   <section id="thumbSec"><h2>Thumbnails</h2>
     <div id="chans"></div>
-    <div class="row" style="margin-top:8px"><label>outline</label><select id="outSel"><option value="0">none</option><option value="1">nucleus</option><option value="2">cell</option><option value="3" selected>both</option></select></div>
+    <div class="row" style="margin-top:8px"><label>outline</label><select id="outSel"><option value="0">none</option><option value="1">nucleus</option><option value="2">cell</option><option value="3" selected>both</option></select>
+      <label class="chk" id="spotWrap" style="display:none" title="Rings around detected spots (spots.channels)"><input type="checkbox" id="spotChk" checked>spots</label></div>
     <div class="row"><label>tile</label><select id="tileSel"><option>56</option><option selected>80</option><option>112</option><option>160</option></select><label>γ</label><input type="number" id="gamma" value="1" step="0.1" min="0.2" max="3" style="width:56px"></div>
   </section>
 </aside>
@@ -512,9 +513,20 @@ function cellSummary(i, short) {
   const smp = M.samples.find(s => s.sample === cats.sample.levels[cats.sample.codes[i]]);
   const pxs = smp ? smp.pixel_size_um : 1, xu = cols.x_um[i], yu = cols.y_um[i];
   let s = `<b>${esc(cellName(i))}</b><br>${esc(colInfo[S.x] ? colInfo[S.x].label : S.x)}: ${fmt(xv)} · ${esc(colInfo[S.y] ? colInfo[S.y].label : S.y)}: ${fmt(yv)}<br>population: ${esc(pp)}`;
-  if (!short) s += `<br>position: ${fmt(xu)}, ${fmt(yu)} µm (pixel ${Math.round(xu / pxs)}, ${Math.round(yu / pxs)})`;
+  if (!short) s += `<br>position: ${fmt(xu)}, ${fmt(yu)} µm (pixel ${Math.round(xu / pxs)}, ${Math.round(yu / pxs)})` +
+    ` <button class="qpcopy" data-name="${esc(cellName(i))}" data-x="${(xu / pxs).toFixed(1)}" data-y="${(yu / pxs).toFixed(1)}" title="Copies a script: run it in QuPath's script editor with this image open to centre the viewer on the cell (and select it if the export GeoJSON is imported)">Copy QuPath snippet</button>`;
   return s;
 }
+function qupathSnippet(name, x, y) {
+  return `// vollmilch: go to cell ${name}\ndef v = getCurrentViewer()\nv.setCenterPixelLocation(${x}, ${y})\nv.setDownsampleFactor(0.5)\n` +
+    `def o = getAllObjects().find { it.getName() == "${name.replace(/"/g, '\\"')}" }\nif (o != null) getCurrentHierarchy().getSelectionModel().setSelectedObject(o)\n`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest(".qpcopy"); if (!b) return;
+  const txt = qupathSnippet(b.dataset.name, b.dataset.x, b.dataset.y), done = () => { b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy QuPath snippet"; }, 1500); };
+  const fallback = () => { const t = document.createElement("textarea"); t.value = txt; document.body.append(t); t.select(); try { document.execCommand("copy"); done(); } catch (err) { prompt("Copy this snippet:", txt); } t.remove(); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, fallback); else fallback();
+});
 let galleryRows = [], galleryShown = 0;
 function showCells(rows, label) {
   const withT = thumbOfRow ? rows.filter(i => thumbOfRow[i] >= 0) : [];
@@ -529,12 +541,12 @@ const LUT = new Float32Array(256); for (let i = 0; i < 256; i++) LUT[i] = (i / 2
 let chanState = [];
 function renderThumb(t, ctx) {
   const Sz = M.thumbs.size, C = M.thumbs.channels.length, P = Sz * Sz, img = ctx.createImageData(Sz, Sz), d = img.data;
-  const on = chanState.map((c, k) => ({...c, k})).filter(c => c.on), gam = +$("gamma").value || 1, om = +$("outSel").value;
+  const on = chanState.map((c, k) => ({...c, k})).filter(c => c.on), gam = +$("gamma").value || 1, om = +$("outSel").value | (M.thumbs.spots && $("spotChk").checked ? 4 : 0);
   for (let p = 0; p < P; p++) {
     let r = 0, g = 0, b = 0;
     for (const c of on) { let v = LUT[T[(t * C + c.k) * P + p]]; v = (v - c.min) / ((c.max - c.min) || 1e-6); if (v <= 0) continue; if (v > 1) v = 1; if (gam !== 1) v = Math.pow(v, 1 / gam); r += v * c.rgb[0]; g += v * c.rgb[1]; b += v * c.rgb[2]; }
     const o = TO[t * P + p] & om;
-    if (o & 2) { r = 255; g = 255; b = 255; } if (o & 1) { r = 255; g = 220; b = 0; }
+    if (o & 2) { r = 255; g = 255; b = 255; } if (o & 1) { r = 255; g = 220; b = 0; } if (o & 4) { r = 0; g = 230; b = 255; }
     d[p * 4] = r; d[p * 4 + 1] = g; d[p * 4 + 2] = b; d[p * 4 + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
@@ -575,6 +587,7 @@ function renderGallery() {
 }
 function buildChannelUI() {
   if (!M.thumbs) { $("thumbSec").innerHTML = '<h2>Thumbnails</h2><div class="small">No thumbnails in this report (set thumbnails.channels in the config).</div>'; return; }
+  if (M.thumbs.spots) $("spotWrap").style.display = "";
   chanState = M.thumbs.channels.map((c, k) => ({name: c, on: true, color: M.thumbs.colors[k] || "#ffffff", rgb: hex2rgb(M.thumbs.colors[k] || "#ffffff"), min: 0, max: 1}));
   const box = $("chans"); box.innerHTML = "";
   chanState.forEach((c, k) => {
@@ -732,7 +745,7 @@ function setupUI() {
   const firstLeiden = Object.keys(cats).find(k => k.startsWith("leiden")); if (firstLeiden) $("heatBy").value = "cat:" + firstLeiden;
   $("heatBy").onchange = renderHeat; $("heatGrp").onchange = renderHeat;
   $("bRandom").onclick = () => { const rows = []; for (let i = 0; i < N; i++) if (visible[i]) rows.push(i); const pn = S.parent ? popById(S.parent).name : "all cells"; showCells(rows, `Random cells of ${pn}`); };
-  for (const id of ["outSel", "tileSel", "gamma"]) $(id).addEventListener("input", renderGallery);
+  for (const id of ["outSel", "tileSel", "gamma", "spotChk"]) $(id).addEventListener("input", renderGallery);
   $("galN").onchange = () => showCells(galleryRows, $("info").textContent);
   window.addEventListener("resize", () => { clearTimeout(window._rt); window._rt = setTimeout(render, 120); });
 }

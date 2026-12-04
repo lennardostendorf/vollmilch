@@ -179,6 +179,7 @@ def build_report(cfg, out_path: Path | None = None, gates_path=None, title=None)
                 if i >= len(colors) or not colors[i]:
                     colors = colors[:i] + ["#3d6bff" if c.lower() in NUCLEAR else next(pal)] + colors[i + 1:]
             thumb_meta = {"channels": t_chans, "colors": colors[: len(t_chans)], "size": size, "n": len(sel), "atlases": atlases,
+                          "spots": bool((O & 4).any()),
                           "size_um": size * float(sample_meta(cfg, samples[0])["pixel_size_um"])}
             log.info("report: %d thumbnails (%d channels, %d px)", len(sel), C, size)
 
