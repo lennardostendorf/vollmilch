@@ -21,6 +21,7 @@ import base64
 import hashlib
 import json
 import logging
+import os
 import time
 from importlib import resources
 from pathlib import Path
@@ -30,6 +31,7 @@ import pandas as pd
 from scipy import ndimage as ndi
 
 from . import __version__
+from .config import read_cofactor_table
 from .embed import cofactor as config_cofactor
 from .report import Blob
 
@@ -351,10 +353,32 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
         })
     pd.DataFrame(rows).to_csv(out_dir / "suggested.csv", index=False)
 
+    # transform.cofactors names a file that does not exist yet (the usual state after `vollmilch init`):
+    # save the suggestions there, in the viewer's download format, so embed/report can run right away.
+    # Only cell-level suggestions: pixel ones err high, and a later run would not replace the file.
+    tr = cfg["transform"]
+    cf_src = tr.get("_cofactors_file")
+    written = False
+    if tr.get("_cofactors_missing"):
+        if level == "cells":
+            Path(cf_src).parent.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame({"marker": markers, "cofactor": [m["suggested"] for m in mmeta],
+                          "suggested": [m["suggested"] for m in mmeta]}).to_csv(cf_src, index=False)
+            tr["cofactors"] = read_cofactor_table(cf_src)
+            tr.pop("_cofactors_missing")
+            written = True
+            for m in mmeta:  # the viewer starts from (and resets to) what is now in the file
+                if m["suggested"]:
+                    m["current"], m["in_config"] = m["suggested"], True
+            log.info("suggested cofactors saved to %s (transform.cofactors); tune them in the viewer and save "
+                     "its table over that file", cf_src)
+        else:
+            log.warning("%s (transform.cofactors) not written: these suggestions come from image pixels. "
+                        "Segment every sample and run `vollmilch cofactors` again", cf_src)
+
     blob = Blob()
     for mi in range(Mk):
         blob.add(f"hist:{mi}", hists[mi].ravel())
-    cf_src = cfg["transform"].get("_cofactors_file")
     manifest = {
         "title": f"{cfg.get('project') or 'vollmilch'} · cofactors",
         "report_id": hashlib.sha1(f"{cfg.out.resolve()}|{cfg.get('project')}|cofactors".encode()).hexdigest()[:12],
@@ -363,7 +387,9 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
         "samples": names, "markers": mmeta, "n_fine": N_FINE, "k_sd": K_SD, "subtracted_rule": subtracted, "is_subtracted": bool(is_subtracted), "blob": blob.index,
         "default_cofactor": float(cfg["transform"].get("cofactor", 5)),
         "config_name": Path(cfg["_config_path"]).name,
-        "cofactors_file": Path(cf_src).name if cf_src else None,
+        # as written in the config (relative to it), so the viewer can say where to save the table
+        "cofactors_file": os.path.relpath(cf_src, Path(cfg["_config_path"]).parent) if cf_src else None,
+        "cofactors_written": written,
     }
     tpl = resources.files("vollmilch").joinpath("viewer/cofactors.html").read_text(encoding="utf-8")
     logo = resources.files("vollmilch").joinpath("assets/logo.svg").read_text(encoding="utf-8")

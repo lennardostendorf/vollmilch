@@ -83,6 +83,18 @@ def read_cofactor_table(path) -> dict[str, float]:
     return out
 
 
+def require_cofactors(cfg: Config) -> None:
+    """Raise if transform.cofactors names a file that does not exist: the asinh transform (embedding,
+    gating viewer, gate export, Seurat) would silently use transform.cofactor for every marker."""
+    tr = cfg["transform"]
+    if tr.get("_cofactors_missing"):
+        cfg_name = Path(cfg["_config_path"]).name
+        raise ValueError(
+            f"transform.cofactors: {tr['_cofactors_file']} does not exist yet. Run `vollmilch cofactors {cfg_name}` "
+            f"once every sample is segmented: it saves the suggested cofactors there, and its viewer lets you tune "
+            f"them. Or remove transform.cofactors to use transform.cofactor ({tr.get('cofactor', 5)}) for every marker.")
+
+
 def load_config(path: str | Path) -> Config:
     path = Path(path).resolve()
     user = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -107,7 +119,14 @@ def load_config(path: str | Path) -> Config:
     tr = cfg["transform"]
     if isinstance(tr.get("cofactors"), str):
         tr["_cofactors_file"] = res(tr["cofactors"])
-        tr["cofactors"] = read_cofactor_table(tr["_cofactors_file"])
+        if Path(tr["_cofactors_file"]).is_file():
+            tr["cofactors"] = read_cofactor_table(tr["_cofactors_file"])
+        else:
+            # Normal right after `vollmilch init`: the file comes from `vollmilch cofactors`. Commands that
+            # apply the transform refuse to run (require_cofactors); the others need no cofactors.
+            tr["cofactors"] = {}
+            tr["_cofactors_missing"] = True
+            log.debug("transform.cofactors: %s does not exist yet", tr["_cofactors_file"])
     elif tr.get("cofactors") is not None and not isinstance(tr["cofactors"], dict):
         raise ValueError("transform.cofactors must be a mapping {marker: cofactor} or a CSV file")
 

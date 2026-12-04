@@ -235,7 +235,13 @@ const csvq = v => { v = String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g,
     $("title").textContent = M.title;
     $("hmeta").textContent = `${M.markers.length} markers · ${NS} sample${NS > 1 ? "s" : ""} · from ${M.level === "pixels" ? `image pixels (up to ${M.max_pixels.toLocaleString()} per sample)` : "cell intensities"} · built ${M.created}`;
     $("ksd").textContent = M.k_sd;
-    $("howto").innerHTML = `Tune the sliders (or type a value), then <b>Download cofactors.csv</b>, put it next to <code>${esc(M.config_name)}</code> and set <code>transform: {cofactors: cofactors.csv}</code>. Markers missing from the file use <code>transform.cofactor</code> (${fmt(M.default_cofactor)}). New cofactors need <code>vollmilch embed</code> and <code>vollmilch report</code> again, not a new segmentation.`
+    const csvName = M.cofactors_file ? M.cofactors_file.split(/[\\/]/).pop() : "cofactors.csv";
+    $("bCsv").textContent = `Download ${csvName}`;
+    $("howto").innerHTML = (M.cofactors_file
+        ? (M.cofactors_written ? `The suggested cofactors were saved to <code>${esc(M.cofactors_file)}</code>, the file <code>transform.cofactors</code> in <code>${esc(M.config_name)}</code> points to, so the pipeline can go on with them. To change them, tune` : "Tune")
+          + ` the sliders (or type a value), then <b>Download ${esc(csvName)}</b> and save it over <code>${esc(M.cofactors_file)}</code> (relative to <code>${esc(M.config_name)}</code>).`
+        : `Tune the sliders (or type a value), then <b>Download cofactors.csv</b>, put it next to <code>${esc(M.config_name)}</code> and set <code>transform: {cofactors: cofactors.csv}</code>.`)
+      + ` Markers missing from the file use <code>transform.cofactor</code> (${fmt(M.default_cofactor)}). New cofactors need <code>vollmilch embed</code> and <code>vollmilch report</code> again, not a new segmentation.`
       + (M.level === "pixels" ? " These suggestions come from image pixels, which are noisier than cell means, so they err on the high side. Once every sample is segmented, running <code>vollmilch cofactors</code> again uses the cells, the values that are actually transformed." : "");
     buildCards();
     const stored = loadLocal() || {};
@@ -244,7 +250,7 @@ const csvq = v => { v = String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g,
     $("filter").oninput = () => { const q = $("filter").value.trim().toLowerCase(); M.markers.forEach((m, mi) => cards[mi].el.classList.toggle("hidden", !!q && !m.name.toLowerCase().includes(q))); };
     $("bSugg").onclick = () => M.markers.forEach((m, mi) => { if (m.suggested) setValue(mi, m.suggested); });
     $("bReset").onclick = () => M.markers.forEach((m, mi) => setValue(mi, m.current));
-    $("bCsv").onclick = () => download(["marker,cofactor,suggested", ...M.markers.map((m, mi) => [csvq(m.name), value[mi], m.suggested ?? ""].join(","))].join("\n") + "\n", "cofactors.csv", "text/csv");
+    $("bCsv").onclick = () => download(["marker,cofactor,suggested", ...M.markers.map((m, mi) => [csvq(m.name), value[mi], m.suggested ?? ""].join(","))].join("\n") + "\n", csvName, "text/csv");
     let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => M.markers.forEach((_, mi) => draw(mi)), 120); });
     $("loading").style.display = "none";
     M.markers.forEach((_, mi) => draw(mi));  // again now that the cards have their width
