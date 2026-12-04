@@ -38,9 +38,27 @@ def _sub(txt: str, old: str, new: str) -> str:
 
 
 def cmd_init(a):
+    out = Path(a.output)
+    interactive = not a.mute and sys.stdin.isatty()
+    if not a.mute and not interactive:
+        print("input is not a terminal: writing the template (same as vollmilch init --mute)")
+    if interactive:
+        from .wizard import make_prompter, run_wizard
+
+        ui = make_prompter()
+        if out.exists() and not a.force and not ui.confirm(f"{out} exists. Overwrite it?", False):
+            sys.exit("nothing written")
+        try:
+            run_wizard(out, ui, melc=a.melc, kind=a.type)
+        except KeyboardInterrupt:
+            sys.exit("\naborted; nothing written" if not out.exists() else "\naborted")
+        return
+    write_template(a, out)
+
+
+def write_template(a, out: Path):
     from .config import template_text
 
-    out = Path(a.output)
     if out.exists() and not a.force:
         sys.exit(f"{out} exists (use --force to overwrite)")
     kind = a.type or ("png_folder" if a.melc else "qptiff")
@@ -230,12 +248,16 @@ def main(argv=None):
         s.set_defaults(fn=fn)
         return s
 
-    s = add("init", cmd_init, "write a commented config template", config=False)
+    s = add("init", cmd_init, "write config.yaml: asks for the image and lets you pick channels (--mute: plain template)",
+            config=False)
     s.add_argument("-o", "--output", default="config.yaml")
+    s.add_argument("--mute", action="store_true",
+                   help="no questions: write the commented template to edit by hand")
     s.add_argument("--type", choices=["qptiff", "png_folder", "ome_tiff"],
-                   help="image source (default: qptiff, or png_folder with --melc)")
+                   help="image source (default: detected from the image; with --mute qptiff, or png_folder with --melc)")
     s.add_argument("--melc", action="store_true",
-                   help=f"MELC preset: png_folder (unless --type), {MELC_PIXEL_SIZE_UM} µm/px, markers measured in the cell compartment")
+                   help=f"MELC preset: markers measured in the cell compartment, {MELC_PIXEL_SIZE_UM} µm/px (asked only if the "
+                        f"files have no pixel size); with --mute also png_folder unless --type")
     s.add_argument("--force", action="store_true")
 
     s = add("inspect", cmd_inspect, "show channels, pixel size and samples; check the config")

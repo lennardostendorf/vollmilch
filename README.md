@@ -33,13 +33,21 @@ my_project/
   vollmilch_out/   all results, created by vollmilch
 ```
 
-`vollmilch init` writes `config.yaml`, a commented settings file that already points to `data/`. Open it and set at least the image (`source.path`), the nuclear channel (`segmentation.nuclear_channel`) and the regions to analyse (`regions`: QuPath outlines, a mask, or whole images). Relative paths in it count from the config file. `vollmilch inspect` then checks that the images, channels and regions are found, before anything long runs.
+`vollmilch init` asks a few questions and writes `config.yaml`, a commented settings file:
 
-**MELC data:** `vollmilch init --melc` presets PNG folders (one PNG per marker, file name = marker name; put each field of view in its own folder, `data/<fov>/<marker>.png`), 0.325 µm/px, and markers measured over the whole cell. Use `vollmilch init --melc --type ome_tiff` for OME-TIFF exports.
+1. the image file or folder (Tab completes paths; the type is detected, the pixel size read from the file or asked for),
+2. the nuclear channel, picked from the channels it just read,
+3. the regions: whole images, a QuPath GeoJSON (files found next to the images are offered) or a label mask,
+4. the segmentation mode (`nuclei`, `expand`, `cells`; for `cells` the membrane channels),
+5. channels to leave out (Blank, Empty, autofluorescence are pre-ticked), spot channels, and thumbnail channels.
+
+Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` ticks all or none, Enter confirms (on Windows: type the numbers). Everything else keeps the defaults in the file, with comments to change them later; a `samples.csv` next to the images is used automatically and the nuclear stain is left out of the UMAP. At the end it lists the samples it found. `vollmilch init --mute` writes the plain template instead, to edit by hand (also what happens when input is not a terminal). Relative paths in the config count from the config file. `vollmilch inspect` then checks that the images, channels and regions are found, before anything long runs.
+
+**MELC data:** `vollmilch init --melc` measures markers over the whole cell and offers 0.325 µm/px when the files carry no pixel size (with `--mute`: PNG folders, one PNG per marker, file name = marker name, each field of view in its own folder `data/<fov>/<marker>.png`; `--melc --type ome_tiff` for OME-TIFF exports).
 
 ```bash
 cd my_project
-vollmilch init --type qptiff -o config.yaml     # or --type ome_tiff / png_folder, or --melc; then edit config.yaml
+vollmilch init                                  # questions; or --mute [--type qptiff|ome_tiff|png_folder] [--melc]
 vollmilch inspect config.yaml                   # channels, pixel size, samples; checks channel names
 vollmilch segment config.yaml                   # resumable; --samples A,B  --force  --reuse-segmentation
 vollmilch cofactors config.yaml                 # optional: tune asinh cofactors -> vollmilch_out/cofactors/cofactors.html
@@ -91,12 +99,26 @@ Regions are normalised once (percentiles over the whole region) and segmented in
 
 ## Features (`samples/<sample>/cells.parquet`)
 
-- `<marker>:<compartment>:<stat>`: raw intensity (stats `mean`, the default, `median`, `max`, `p90`, `sd`) in `nucleus`, `cell`, `cytoplasm`. The median ignores bright specks and signal spilling in from neighbours: set `features.stats: [median]` (embedding and viewer then use it too). In background-subtracted images (most pixels exactly 0, e.g. MELC), though, a cell's median is 0 unless more than half of its pixels are stained, which loses membrane markers and small stained areas: keep `mean` there.
+- `<marker>:<compartment>:<stat>`: raw intensity (stats `mean`, the default, `median`, `max`, `sd`, or any percentile `p1` … `p99`, e.g. `p90`, `p99`) in `nucleus`, `cell`, `cytoplasm`. The median ignores bright specks and signal spilling in from neighbours: set `features.stats: [median]` (embedding and viewer then use it too). In background-subtracted images (most pixels exactly 0, e.g. MELC), though, a cell's median is 0 unless more than half of its pixels are stained, which loses membrane markers and small stained areas: keep `mean` there.
 - `nucleus:*`: area, perimeter, circularity, eccentricity, solidity, axes, aspect ratio; DAPI integrated intensity, CV, gradient, local SD, bright-chromatin fraction
 - `cell:*`: the same shape features, plus nucleus/cell area ratio
 - `x_px, y_px` (image pixels) and `x_um, y_um`
+- `spots:<channel>:*` with spot detection (below)
 
 Tables are Parquet (`arrow::read_parquet()` in R). The viewer and the embedding use `asinh(value / cofactor)`, with per-marker cofactors in `transform.cofactors`.
+
+## Spots
+
+For RNA FISH (e.g. XIST) or other punctate stains, list the channels in `spots.channels`; `vollmilch segment` then detects spots in them:
+
+1. The channel is smoothed (`sigma_px`) and broad background is removed with a white top-hat of radius `background_um` (choose it larger than a spot, or than an RNA cloud such as XIST).
+2. Spots are local maxima above a threshold: `threshold: auto` = median + `k` × MAD of the top-hat inside the region (in background-subtracted images, where most pixels are exactly 0, of the positive values), or a fixed number.
+3. Each spot is measured: `peak` (top-hat), `raw_peak`, `integ` (positive top-hat summed within `integ_radius_um`), `area` (pixels ≥ half the peak within `area_radius_um`) and `depth_um` (distance from the edge of its object; negative = outside).
+4. A spot belongs to the nucleus (`assign: nucleus`, default) or cell (`assign: cell`) under its peak pixel. Masks are not dilated, so spots next to a nucleus stay outside it.
+
+Per cell: `spots:<channel>:count`, `sum_integ`, the brightest spot's `top_integ`, `top_peak`, `top_area`, `top_depth` (0 without a spot), and `tophat_max` (brightest top-hat pixel in the object, independent of the threshold). They appear in the viewer as the group *Spots: <channel>*, so an XIST+ gate is a gate on e.g. `count` × `top_integ`. Thumbnails mark the detected spots with cyan rings (*spots* next to *outline*).
+
+Check `vollmilch_out/qc/<sample>_spots_<channel>.png` (orange rings: spots in an object, cyan: outside) and `vollmilch_out/spots/summary.csv`: threshold, spot counts, % of objects with a spot, spot density outside objects, and `pct_chance`, the % of objects that would catch at least one spot by chance at that density (a baseline for "has a spot" gates). To try another `k` or threshold without segmenting again: `vollmilch segment --reuse-segmentation`.
 
 ## Cofactors
 
@@ -139,7 +161,7 @@ Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …) and
 
 - **Plot** any two features (markers, morphology, UMAPs, position), with optional log axes. Colour by sample, metadata, Leiden, population or any feature. Dot size follows the number of plotted cells (*auto*) or is set by hand, 0.5–16 px. *Spatial* shows x/y in µm in QuPath orientation.
 - **Gates**: rectangle (edges dragged onto the plot border are open-ended) or polygon. A new gate is a child of the population being shown. Click a population to show it and gate further inside it (hierarchy, breadcrumb navigation). Gates on UMAP axes only include cells that are part of that embedding.
-- **Cell panel**: hovering over a dot shows that cell's thumbnail, population, the plotted values and the thumbnail-channel intensities in the right panel. *Snap to cells with thumbnails* (on by default) picks the nearest cell that has a stored thumbnail. Hovering a gallery tile does the same.
+- **Cell panel**: hovering over a dot shows that cell's thumbnail, population, the plotted values and the thumbnail-channel intensities in the right panel. Clicking a cell shows its position and *Copy QuPath snippet*: a script that, run in QuPath's script editor with that image open, centres the viewer on the cell (and selects it once the export is imported). *Snap to cells with thumbnails* (on by default) picks the nearest cell that has a stored thumbnail. Hovering a gallery tile does the same.
 - **Cells**: click a point, drag a box, or take random cells of the shown population. The thumbnails show any number of channels, each with its own colour and black/white points, plus nucleus and cell outlines of the centred object.
 - **Tables**: counts and % of parent / % of all per sample (CSV), and mean expression per population or Leiden cluster.
 - **Save gates** downloads the JSON. Gates also persist in the browser's storage for that report. *Load gates* applies a JSON from a colleague. `vollmilch report --gates g.json` builds a report that opens with those gates.
@@ -151,6 +173,7 @@ Each sample is capped at `report.max_cells_per_sample` cells (random subset, cel
 `vollmilch export config.yaml gates.json` writes, per gates file:
 - `<image>_cells.geojson`: one QuPath *cell* per object (cell outline + `nucleusGeometry`; *detections* in nuclei mode). Each has its name (= `cell_id`), a classification (deepest population, in the gate colour), raw marker measurements and `Gate: <name>` 0/1 columns. Drag it onto the image in QuPath (or *File ▸ Import objects*). Options: `--only <population>`, `--measurements none|markers|all`, `--full-path` (class `Parent: Child`, i.e. QuPath derived classes).
 - `classes.csv` (cell_id, population, path, x/y px, gate flags) and `population_counts.csv` (per sample: count, parent count, % parent, % total).
+- with `--spots`: `<image>_spots.geojson`, every detected spot as a small detection (class `<channel> spot`) with its measurements. Spot features of the cells are part of the marker measurements.
 
 Population assignment in the export uses the same arithmetic as the viewer. On the test data both agree cell by cell. To re-classify cells already in QuPath after changing gates, run `qupath/import_classes.groovy` with the new `classes.csv`.
 
@@ -191,13 +214,14 @@ The model is saved (`model.npz`) and reused, so samples added later get the same
 
 ```
 vollmilch_out/
-  samples/<sample>/  cells.parquet  nuclei_labels.tif  cell_labels.tif  thumbs.npz  meta.json
+  samples/<sample>/  cells.parquet  nuclei_labels.tif  cell_labels.tif  thumbs.npz  meta.json  spots.parquet
   embeddings/<name>.parquet|json
-  qc/<sample>_segmentation.png
+  qc/<sample>_segmentation.png  <sample>_spots_<channel>.png
+  spots/summary.csv
   cofactors/  cofactors.html  suggested.csv  per_sample.csv
   images/<image>.ome.tif        (PNG sources)
   report.html
-  export/<gates>/  <image>_cells.geojson  classes.csv  population_counts.csv
+  export/<gates>/  <image>_cells.geojson  classes.csv  population_counts.csv  <image>_spots.geojson
   seurat/  seurat.rds  make_seurat.R  matrix.mtx.gz  features.tsv.gz  barcodes.tsv.gz  asinh.mtx.gz  ...
   pixels/  pixels.html  model.npz  clusters.csv  abundance.csv  neighbors.csv  labels/<sample>.tif|png
   vollmilch.log
