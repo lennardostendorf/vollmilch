@@ -89,7 +89,8 @@ def cmd_inspect(a):
         area = r.mask().sum() * src.pixel_size_um**2 / 1e6 if a.area else None
         print(f"  {r.sample:30s} image {r.image}  bbox {w} x {h} px" + (f"  {area:.2f} mm²" if area is not None else ""))
     seg = cfg["segmentation"]
-    need = [seg["nuclear_channel"], *seg.get("cyto_channels", []), *(cfg["thumbnails"].get("channels") or [])]
+    need = [seg["nuclear_channel"], *seg.get("cyto_channels", []), *(cfg["thumbnails"].get("channels") or []),
+            *(cfg["spots"].get("channels") or [])]
     if cfg["features"]["channels"] not in ("all", None):
         need += list(cfg["features"]["channels"])
     bad = []
@@ -188,7 +189,8 @@ def cmd_export(a):
     cfg = _cfg(a.config, cofactors=True)
     setup_logging(cfg.out, a.verbose)
     d = export_gates(cfg, a.gates, samples=a.samples.split(",") if a.samples else None, only=a.only,
-                     measurements=a.measurements, full_path=a.full_path, out_dir=a.output, geometry=not a.no_geometry)
+                     measurements=a.measurements, full_path=a.full_path, out_dir=a.output, geometry=not a.no_geometry,
+                     spots=a.spots)
     print(d)
 
 
@@ -280,6 +282,7 @@ def main(argv=None):
     s.add_argument("--measurements", choices=["none", "markers", "all"], default="markers")
     s.add_argument("--full-path", action="store_true", help="QuPath class = 'Parent: Child' (derived classes)")
     s.add_argument("--no-geometry", action="store_true", help="only the CSV tables")
+    s.add_argument("--spots", action="store_true", help="also write the detected spots: <image>_spots.geojson")
     s.add_argument("-o", "--output", help="output folder (default: <output>/export/<gates name>)")
 
     s = add("to_seurat", cmd_to_seurat, "Seurat object (seurat.rds, if R with Seurat is installed) or the matrix files to build one")

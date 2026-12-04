@@ -59,13 +59,18 @@ def viewer_features(df: pd.DataFrame, cfg, embeddings: dict | None = None):
             cols[c] = round_sig(df[c].to_numpy(np.float64))
             grp = "Nucleus" if c.startswith("nucleus:") else "Cell shape"
             desc.append({"key": c, "label": c.split(":", 1)[1], "group": grp})
+    for c in df.columns:
+        if c.startswith("spots:") and c.count(":") == 2:
+            _, ch, f = c.split(":")
+            cols[c] = round_sig(df[c].to_numpy(np.float64))
+            desc.append({"key": c, "label": f, "group": f"Spots: {ch}"})
     for c in ("x_um", "y_um"):
         cols[c] = round_sig(df[c].to_numpy(np.float64))
         desc.append({"key": c, "label": c, "group": "Position"})
     cats = {}
     for c in CAT_BASE:
         cats[c] = df[c].astype(str).to_numpy()
-    st_cols = [c for c in df.columns if c not in cols and c not in NON_FEATURE and not c.startswith(("nucleus:", "cell:"))
+    st_cols = [c for c in df.columns if c not in cols and c not in NON_FEATURE and not c.startswith(("nucleus:", "cell:", "spots:"))
                and c.count(":") == 0 and c not in ("x_um", "y_um") and c not in CAT_BASE
                and (df[c].dtype == object or pd.api.types.is_string_dtype(df[c]))]
     for c in st_cols:

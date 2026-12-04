@@ -59,10 +59,26 @@ features:
   channels: all                 # all | [list of markers]
   exclude: []                   # e.g. [Blank, Empty, Autofluorescence]
   compartments: [nucleus, cell] # any of nucleus, cell, cytoplasm (cytoplasm = cell minus nucleus)
-  stats: [mean]                 # any of mean, median, max, p90, sd. median ignores bright specks and spill-over,
+  stats: [mean]                 # any of mean, median, max, sd, p1...p99 (e.g. p90). median ignores bright specks and spill-over,
                                 # but is 0 in background-subtracted images (e.g. MELC) unless over half of a
                                 # cell's pixels are stained: keep mean there
   nuclear_texture: true         # DAPI texture/heterogeneity per nucleus
+
+# ---------------------------------------------------------------- spots
+# Spot detection (RNA FISH such as XIST, punctate stains) during `vollmilch segment`: per cell
+# spots:<channel>:count, sum_integ, top_integ, top_peak, top_area, top_depth, tophat_max.
+# Check vollmilch_out/qc/<sample>_spots_<channel>.png and vollmilch_out/spots/summary.csv.
+spots:
+  channels: []                  # e.g. [XIST]; empty = no spot detection
+  assign: nucleus               # nucleus | cell: a spot belongs to the object under its peak pixel
+  threshold: auto               # auto = median + k * MAD of the top-hat image, or a number (top-hat units)
+  k: 5.0                        # higher = fewer, brighter spots
+  sigma_px: 1.0                 # Gaussian smoothing before detection
+  background_um: 4.0            # top-hat radius; larger than a spot (or an RNA cloud)
+  min_distance_px: 2            # minimum distance between two spots
+  integ_radius_um: 1.5          # radius for the integrated intensity
+  area_radius_um: 2.5           # radius for the half-maximum area
+  depth_cap_um: 4.0             # spot depth inside its object is measured up to this distance
 
 # Display transform for markers: asinh(value / cofactor). `vollmilch cofactors` suggests
 # per-marker values and has a viewer to tune them; it writes a CSV usable as `cofactors`.

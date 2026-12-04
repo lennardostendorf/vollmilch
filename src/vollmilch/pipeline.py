@@ -68,6 +68,23 @@ def process_sample(source, region, cfg, backend=None, force=False, reuse_segment
     log.info("  %d objects; extracting features", n)
     rng = np.random.default_rng(sample_seed(region.sample, cfg["embedding"].get("seed", 0)))
     df, thumbs = extract_features(source, region, nuc, cell, cfg, rng)
+    spot_summary = None
+    spots_p = d / "spots.parquet"
+    if cfg["spots"].get("channels"):
+        from .spots import run_spots
+
+        by, _, bx, _ = region.bbox
+        oid = df["object_id"].to_numpy()
+        row = {int(o): i for i, o in enumerate(oid)}
+        ti = np.array([row[int(o)] for o in thumbs["ids"]], int)
+        centers = (np.stack([np.round(df["y_px"].to_numpy()[ti] - by - 0.5),
+                             np.round(df["x_px"].to_numpy()[ti] - bx - 0.5)], 1).astype(np.int64)
+                   if len(ti) else np.zeros((0, 2), np.int64))
+        feats, table, spot_summary = run_spots(source, region, nuc, cell, cfg, thumbs, centers)
+        df = pd.concat([df, feats.reset_index(drop=True)], axis=1)
+        table.to_parquet(spots_p, index=False)
+    elif spots_p.exists():
+        spots_p.unlink()  # spots switched off since the last run
     df.insert(0, "cell_id", [f"{region.sample}:{i}" for i in df["object_id"]])
     df.insert(1, "sample", region.sample)
     df.insert(2, "image", region.image)
@@ -88,6 +105,9 @@ def process_sample(source, region, cfg, backend=None, force=False, reuse_segment
         "segmentation_mode": cfg["segmentation"]["mode"], "backend": cfg["segmentation"]["backend"],
         "image_path": source.image(region.image).path, "seconds": round(time.time() - t0, 1),
     })
+    if spot_summary:
+        meta["spots"] = spot_summary
+        meta["spot_settings"] = {k: v for k, v in cfg["spots"].items()}
     meta_p.write_text(json.dumps(meta, indent=1))
     log.info("%s: %d cells in %.0f s", region.sample, n, time.time() - t0)
     return backend
@@ -114,6 +134,12 @@ def run_segmentation(cfg, samples=None, force=False, reuse_segmentation=False):
     for r in regions:
         backend = process_sample(source, r, cfg, backend, force=force, reuse_segmentation=reuse_segmentation)
     source.close()
+    if cfg["spots"].get("channels"):
+        from .spots import write_summary
+
+        p = write_summary(cfg, completed_samples(cfg))
+        if p:
+            log.info("spot summary: %s", p)
 
 
 # ---------------------------------------------------------------------------- loading

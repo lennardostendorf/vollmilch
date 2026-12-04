@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import logging
 import os
+import re
 from importlib import resources
 from pathlib import Path
 
@@ -141,8 +142,8 @@ def load_config(path: str | Path) -> Config:
         if c not in ("nucleus", "cell", "cytoplasm"):
             raise ValueError(f"unknown compartment {c}")
     for s in cfg["features"]["stats"]:
-        if s not in ("median", "mean", "max", "p90", "sd"):
-            raise ValueError(f"unknown stat {s}")
+        if s not in ("median", "mean", "max", "sd") and not re.fullmatch(r"p[1-9][0-9]?", str(s)):
+            raise ValueError(f"unknown stat {s} (mean, median, max, sd or a percentile p1 ... p99, e.g. p90)")
     # embedding and report can only use extracted statistics. A config from `vollmilch init` lists
     # every key, so a changed features.stats (e.g. [median]) usually leaves embedding.stat: mean
     # behind: use the first of features.stats instead and say so, rather than refuse the config.
@@ -157,6 +158,16 @@ def load_config(path: str | Path) -> Config:
         log.warning("report.stats %s: only statistics in features.stats %s can be shown; using %s",
                     cfg["report"]["stats"], fs, rep)
     cfg["report"]["stats"] = rep
+    sp = cfg["spots"]
+    if sp.get("channels") is None:
+        sp["channels"] = []
+    if isinstance(sp["channels"], str):
+        sp["channels"] = [sp["channels"]]
+    if sp.get("assign") not in ("nucleus", "cell"):
+        raise ValueError(f"spots.assign must be nucleus or cell (is {sp.get('assign')})")
+    thr = sp.get("threshold")
+    if thr not in (None, "auto") and not isinstance(thr, (int, float)):
+        raise ValueError(f"spots.threshold must be auto or a number (is {thr!r})")
     px = cfg["pixels"]
     som = px["som"]
     if not (isinstance(som, (list, tuple)) and len(som) == 2 and all(isinstance(x, int) and x >= 2 for x in som)):

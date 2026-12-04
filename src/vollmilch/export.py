@@ -46,8 +46,38 @@ def _contours(lab: np.ndarray, offset_xy):
     return out
 
 
+def export_spots(cfg, df, keep, out_dir, radius_px=2.0):
+    """<image>_spots.geojson: every detected spot (samples/<sample>/spots.parquet) as a small round
+    QuPath detection, classified '<channel> spot', with its measurements. With --only, only the
+    spots inside exported cells."""
+    ang = np.linspace(0, 2 * np.pi, 9)
+    for image, gidx in df.groupby("image").indices.items():
+        feats = []
+        for s in df["sample"].iloc[gidx].unique():
+            p = cfg.sample_dir(s) / "spots.parquet"
+            if not p.exists():
+                continue
+            sp = pd.read_parquet(p)
+            sidx = np.flatnonzero(df["sample"].to_numpy() == s)
+            if not keep[sidx].all():
+                sp = sp[sp["object_id"].isin(set(df["object_id"].to_numpy()[sidx][keep[sidx]]))]
+            for j, r in enumerate(sp.itertuples(index=False)):
+                ring = np.column_stack([r.x_px + radius_px * np.cos(ang), r.y_px + radius_px * np.sin(ang)])
+                ring[-1] = ring[0]
+                m = {"peak": float(r.peak), "raw peak": float(r.raw_peak), "integ": float(r.integ),
+                     "area px": int(r.area), "depth um": float(r.depth_um), "object id": int(r.object_id)}
+                feats.append({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [np.round(ring, 2).tolist()]},
+                              "properties": {"objectType": "detection", "name": f"{s}:{r.channel}:{j}",
+                                             "classification": {"name": f"{r.channel} spot", "color": [255, 150, 0]},
+                                             "measurements": {k: round(v, 4) for k, v in m.items()}}})
+        if feats:
+            path = out_dir / f"{image}_spots.geojson"
+            path.write_text(json.dumps({"type": "FeatureCollection", "features": feats}, separators=(",", ":")))
+            log.info("%s: %d spots -> %s", image, len(feats), path)
+
+
 def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers", full_path=False,
-                 out_dir=None, geometry=True):
+                 out_dir=None, geometry=True, spots=False):
     gates = load_gates(gates_path)
     df = load_cells(cfg, samples)
     embs = load_embeddings(cfg)
@@ -96,6 +126,8 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
             for c in df.columns:
                 if c.startswith(f"{m}:") and c.count(":") == 2:
                     meas_cols.append((c, f"{m}: {c.split(':')[1]} {c.split(':')[2]}"))
+        meas_cols += [(c, f"{c.split(':')[1]} spots: {c.split(':')[2]}") for c in df.columns
+                      if c.startswith("spots:") and c.count(":") == 2]
     if measurements == "all":
         meas_cols += [(c, c.replace(":", ": ")) for c in df.columns if c.startswith(("nucleus:", "cell:")) and c.count(":") == 1]
     gate_cols = [(f"gate:{p['name']}", f"Gate: {p['name']}") for p in pops]
@@ -147,4 +179,6 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
                     n_written += 1
             fh.write("\n]}\n")
         log.info("%s: %d objects -> %s", image, n_written, path)
+    if spots:
+        export_spots(cfg, df, keep, out_dir)
     return out_dir
