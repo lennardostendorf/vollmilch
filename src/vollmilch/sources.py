@@ -1,8 +1,12 @@
 """Image sources. Every source exposes channel names, a pixel size and one or more
 images that can be read one channel and one bounding box at a time.
 
-    qptiff      Akoya/PerkinElmer .qptiff (marker names from the page descriptions)
+    qptiff      Akoya/PerkinElmer .qptiff (marker names from the page descriptions); one file,
+                or a folder of them (one image each)
     ome_tiff    one .ome.tif file, or a folder of them (one image each)
+
+With several files, channels are matched by name (those in every file are used) and the files
+must share one pixel size (or source.pixel_size_um is set).
     png_folder  one PNG per channel (file name = marker name); one folder = one image,
                 or a folder of such folders
 """
@@ -147,86 +151,152 @@ def _tiff_pixel_size(page) -> float | None:
     return None
 
 
-class QptiffSource(Source):
+def _tiff_files(path: str, exts: tuple[str, ...], kind: str) -> list[Path]:
+    p = Path(path)
+    if p.is_dir():
+        files = sorted(f for f in p.iterdir()
+                       if f.is_file() and not f.name.startswith(".") and f.name.lower().endswith(exts))
+        if not files:
+            raise FileNotFoundError(f"no {kind} files in {path}")
+        return files
+    if not p.exists():
+        raise FileNotFoundError(path)
+    return [p]
+
+
+class _MultiTiffSource(Source):
+    """One or more multichannel TIFF files, one image each. Channels are matched by name (the
+    channels present in every file, in the order of the first), so files may list the same
+    markers in a different order. Files are opened lazily, at most MAX_OPEN at a time."""
+
+    MAX_OPEN = 2
+
+    def _image_name(self, f: Path) -> str:
+        return f.stem
+
+    def _metadata(self, t: _TiffImage) -> tuple[list[str] | None, float | None]:
+        """(channel names or None, pixel size in µm or None) of one opened file."""
+        raise NotImplementedError
+
+    def _setup(self, files: list[Path], pixel_size_um=None, channel_names=None):
+        self._paths: dict[str, str] = {}
+        self._open: dict[str, _TiffImage] = {}
+        self._chan_index: dict[str, dict[str, int]] = {}
+        self.images = []
+        per_names, per_px = [], []
+        for f in files:
+            name = self._image_name(f)
+            if name in self._paths:
+                raise ValueError(f"two files give the image name {name}: {self._paths[name]} and {f}")
+            t = _TiffImage(str(f))
+            try:
+                names, px = self._metadata(t)
+                n = t.n_channels
+                if channel_names:
+                    if len(channel_names) != n:
+                        raise ValueError(f"channel_names has {len(channel_names)} entries, {f.name} has {n} channels")
+                    names = list(channel_names)
+                elif not names or len(names) != n:
+                    names = [f"ch{i}" for i in range(n)]
+                names = _dedupe(names)
+                self.images.append(ImageInfo(name, t.height, t.width, str(f)))
+            finally:
+                t.close()
+            self._paths[name] = str(f)
+            self._chan_index[name] = {c: i for i, c in enumerate(names)}
+            per_names.append(names)
+            per_px.append(px)
+        common = [c for c in per_names[0] if all(c in s for s in per_names)]
+        for im, s in zip(self.images, per_names):
+            odd = sorted(set(s) ^ set(common))
+            if odd:
+                log.warning("image %s: channels %s not present in every image; ignored", im.name, odd)
+        if not common:
+            raise ValueError("no channel name is shared by all images")
+        self.channel_names = common
+        known = [(im.name, p) for im, p in zip(self.images, per_px) if p]
+        if pixel_size_um:
+            self.pixel_size_um = float(pixel_size_um)
+            if known and max(p for _, p in known) > min(p for _, p in known) * 1.01:
+                log.warning("pixel sizes in the files differ (%s); using source.pixel_size_um = %g for all",
+                            ", ".join(f"{n}: {p:.4g}" for n, p in known), self.pixel_size_um)
+            return
+        if len(known) < len(self.images):
+            miss = [im.name for im, p in zip(self.images, per_px) if not p]
+            raise ValueError(f"pixel size not found in {', '.join(miss[:5])}{' ...' if len(miss) > 5 else ''}; "
+                             "set source.pixel_size_um")
+        ps = [p for _, p in known]
+        if max(ps) > min(ps) * 1.01:
+            raise ValueError("pixel sizes differ between the images (" + ", ".join(f"{n}: {p:.4g} µm"
+                             for n, p in known) + "): one pixel size is used for all images. Split them into "
+                             "separate configs, or set source.pixel_size_um to use one value for all")
+        self.pixel_size_um = float(ps[0])
+
+    def _tiff(self, image: str) -> _TiffImage:
+        t = self._open.pop(image, None)
+        if t is None:
+            if image not in self._paths:
+                raise KeyError(image)
+            while len(self._open) >= self.MAX_OPEN:
+                self._open.pop(next(iter(self._open))).close()
+            t = _TiffImage(self._paths[image])
+        self._open[image] = t  # most recently used last
+        return t
+
+    def read(self, image, channel, bbox=None):
+        ch = self.channel_names[channel] if isinstance(channel, int) else self.channel_names[self.channel_index(channel)]
+        return self._tiff(image).read(self._chan_index[image][ch], bbox)
+
+    def close(self):
+        for t in self._open.values():
+            t.close()
+        self._open.clear()
+
+
+def _qptiff_channel_names(t: _TiffImage) -> list[str]:
+    names = []
+    for p in t.series.pages[: t.n_channels]:
+        d = getattr(p, "description", "") or ""
+        m = re.search(r"<Biomarker>(.*?)</Biomarker>", d, re.S)
+        if not (m and m.group(1).strip()):
+            m = re.search(r"<Name>(.*?)</Name>", d, re.S)
+        names.append(m.group(1).strip() if m else f"ch{len(names)}")
+    return names
+
+
+class QptiffSource(_MultiTiffSource):
+    """One .qptiff file, or a folder of them (one image each, same marker panel)."""
+
     def __init__(self, path: str, pixel_size_um=None, channel_names=None):
         self.path = path
-        self.t = _TiffImage(path)
-        names = []
-        for p in self.t.series.pages[: self.t.n_channels]:
-            d = getattr(p, "description", "") or ""
-            m = re.search(r"<Biomarker>(.*?)</Biomarker>", d, re.S)
-            if not (m and m.group(1).strip()):
-                m = re.search(r"<Name>(.*?)</Name>", d, re.S)
-            names.append(m.group(1).strip() if m else f"ch{len(names)}")
-        if channel_names:
-            if len(channel_names) != self.t.n_channels:
-                raise ValueError(f"channel_names has {len(channel_names)} entries, image has {self.t.n_channels} channels")
-            names = list(channel_names)
-        self.channel_names = _dedupe(names)
-        px = pixel_size_um or _tiff_pixel_size(self.t.series.pages[0])
-        if px is None:
-            raise ValueError("pixel size not found in the qptiff; set source.pixel_size_um")
-        self.pixel_size_um = float(px)
-        self.images = [ImageInfo(Path(path).stem, self.t.height, self.t.width, path)]
+        self._setup(_tiff_files(path, (".qptiff",), ".qptiff"), pixel_size_um, channel_names)
 
-    def read(self, image, channel, bbox=None):
-        c = channel if isinstance(channel, int) else self.channel_index(channel)
-        return self.t.read(c, bbox)
-
-    def close(self):
-        self.t.close()
+    def _metadata(self, t):
+        return _qptiff_channel_names(t), _tiff_pixel_size(t.series.pages[0])
 
 
-class OmeTiffSource(Source):
+class OmeTiffSource(_MultiTiffSource):
     def __init__(self, path: str, pixel_size_um=None, channel_names=None):
-        p = Path(path)
-        files = sorted([f for f in p.iterdir() if f.name.lower().endswith((".ome.tif", ".ome.tiff", ".tif", ".tiff"))]) if p.is_dir() else [p]
-        if not files:
-            raise FileNotFoundError(f"no TIFF files in {path}")
-        self.t = {}
-        self.images = []
-        names0, px0 = None, None
-        for f in files:
-            t = _TiffImage(str(f))
-            name = re.sub(r"\.ome$", "", f.stem)
-            self.t[name] = t
-            self.images.append(ImageInfo(name, t.height, t.width, str(f)))
-            names, px = None, None
-            ome = t.tf.ome_metadata
-            if ome:
-                names = re.findall(r"<Channel\b[^>]*?\bName=\"([^\"]*)\"", ome)
-                m = re.search(r"PhysicalSizeX=\"([0-9.eE+-]+)\"", ome)
-                if m:
-                    px = float(m.group(1))
-                    mu = re.search(r"PhysicalSizeXUnit=\"([^\"]+)\"", ome)
-                    if mu and mu.group(1) in ("nm",):
-                        px /= 1000.0
-                    elif mu and mu.group(1) in ("mm",):
-                        px *= 1000.0
-            if not names or len(names) != t.n_channels:
-                names = [f"ch{i}" for i in range(t.n_channels)]
-            px = px or _tiff_pixel_size(t.series.pages[0])
-            if names0 is None:
-                names0, px0 = names, px
-            elif names != names0:
-                raise ValueError(f"{f}: channel names differ from {files[0]}")
-        if channel_names:
-            if len(channel_names) != len(names0):
-                raise ValueError("channel_names length does not match the image")
-            names0 = list(channel_names)
-        self.channel_names = _dedupe(names0)
-        px = pixel_size_um or px0
-        if px is None:
-            raise ValueError("pixel size not found; set source.pixel_size_um")
-        self.pixel_size_um = float(px)
+        self.path = path
+        self._setup(_tiff_files(path, (".ome.tif", ".ome.tiff", ".tif", ".tiff"), "TIFF"), pixel_size_um, channel_names)
 
-    def read(self, image, channel, bbox=None):
-        c = channel if isinstance(channel, int) else self.channel_index(channel)
-        return self.t[image].read(c, bbox)
+    def _image_name(self, f):
+        return re.sub(r"\.ome$", "", f.stem)
 
-    def close(self):
-        for t in self.t.values():
-            t.close()
+    def _metadata(self, t):
+        names, px = None, None
+        ome = t.tf.ome_metadata
+        if ome:
+            names = re.findall(r"<Channel\b[^>]*?\bName=\"([^\"]*)\"", ome)
+            m = re.search(r"PhysicalSizeX=\"([0-9.eE+-]+)\"", ome)
+            if m:
+                px = float(m.group(1))
+                mu = re.search(r"PhysicalSizeXUnit=\"([^\"]+)\"", ome)
+                if mu and mu.group(1) in ("nm",):
+                    px /= 1000.0
+                elif mu and mu.group(1) in ("mm",):
+                    px *= 1000.0
+        return names, px or _tiff_pixel_size(t.series.pages[0])
 
 
 # ---------------------------------------------------------------------------- PNG folders

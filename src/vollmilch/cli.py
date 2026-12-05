@@ -25,6 +25,7 @@ def _cfg(path, cofactors=False):
     return cfg
 
 
+SRC_PATH_LINE = "path: data/slide.qptiff       # <- your image; qptiff/ome_tiff: also a folder of them (one image each)"
 PX_LINE = "  # pixel_size_um: 0.5          # required for png_folder; overrides file metadata otherwise\n"
 
 
@@ -66,13 +67,13 @@ def write_template(a, out: Path):
     if kind == "png_folder":
         px_line = "  pixel_size_um: 0.5            # required for png_folder; overrides file metadata otherwise\n"
         txt = _sub(txt, "type: qptiff ", "type: png_folder")
-        txt = _sub(txt, "path: data/slide.qptiff       # <- your image",
+        txt = _sub(txt, SRC_PATH_LINE,
                    "path: data                    # folder of <marker>.png, or a folder of such folders")
         txt = _sub(txt, PX_LINE, px_line)
         txt = _sub(txt, "type: geojson                 # geojson", "type: none                    # geojson")
     elif kind == "ome_tiff":
         txt = _sub(txt, "type: qptiff ", "type: ome_tiff")
-        txt = _sub(txt, "path: data/slide.qptiff       # <- your image",
+        txt = _sub(txt, SRC_PATH_LINE,
                    "path: data/image.ome.tif      # <- your image, or a folder of .ome.tif files")
     out.write_text(txt, encoding="utf-8")
     print(f"wrote {out}: set the image (source.path), the nuclear channel and the regions in it, then run: "
