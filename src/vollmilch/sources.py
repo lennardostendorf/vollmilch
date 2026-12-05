@@ -4,11 +4,13 @@ images that can be read one channel and one bounding box at a time.
     qptiff      Akoya/PerkinElmer .qptiff (marker names from the page descriptions); one file,
                 or a folder of them (one image each)
     ome_tiff    one .ome.tif file, or a folder of them (one image each)
-
-With several files, channels are matched by name (those in every file are used) and the files
-must share one pixel size (or source.pixel_size_um is set).
+    ome_zarr    OME-Zarr (OME-NGFF 0.4 or 0.5; needs zarr >= 3): one image, a bioformats2raw
+                collection (its series), or a folder of .zarr images
     png_folder  one PNG per channel (file name = marker name); one folder = one image,
                 or a folder of such folders
+
+With several qptiff / ome_tiff / ome_zarr images, channels are matched by name (those in every
+image are used) and the images must share one pixel size (or source.pixel_size_um is set).
 """
 from __future__ import annotations
 
@@ -103,7 +105,8 @@ class _TiffImage:
             else:  # group
                 self._z = z["0"]
         except Exception as e:  # pragma: no cover - depends on installed zarr
-            log.info("zarr access unavailable (%s); reading whole pages", e)
+            log.warning("%s: zarr access unavailable (%s); reading whole pages, which is slow and needs much "
+                        "memory for large images (vollmilch needs zarr >= 3.3)", Path(path).name, e)
 
     def read(self, c: int, bbox=None) -> np.ndarray:
         y0, y1, x0, x1 = bbox if bbox is not None else (0, self.height, 0, self.width)
@@ -164,45 +167,52 @@ def _tiff_files(path: str, exts: tuple[str, ...], kind: str) -> list[Path]:
     return [p]
 
 
-class _MultiTiffSource(Source):
-    """One or more multichannel TIFF files, one image each. Channels are matched by name (the
-    channels present in every file, in the order of the first), so files may list the same
-    markers in a different order. Files are opened lazily, at most MAX_OPEN at a time."""
+class _MultiImageSource(Source):
+    """One or more multichannel images (files or zarr groups). Channels are matched by name (the
+    channels present in every image, in the order of the first), so images may list the same
+    markers in a different order. Images are opened lazily, at most MAX_OPEN at a time.
+    Subclasses give the entries (name, path) and open one: a handle with height, width,
+    n_channels, read(c, bbox) and close()."""
 
     MAX_OPEN = 2
 
     def _image_name(self, f: Path) -> str:
         return f.stem
 
-    def _metadata(self, t: _TiffImage) -> tuple[list[str] | None, float | None]:
-        """(channel names or None, pixel size in µm or None) of one opened file."""
+    def _open_image(self, path: str):
+        return _TiffImage(path)
+
+    def _metadata(self, t) -> tuple[list[str] | None, float | None]:
+        """(channel names or None, pixel size in µm or None) of one opened image."""
         raise NotImplementedError
 
-    def _setup(self, files: list[Path], pixel_size_um=None, channel_names=None):
+    def _setup(self, entries, pixel_size_um=None, channel_names=None):
+        """entries: (name, path) pairs, or file paths (named by _image_name)."""
         self._paths: dict[str, str] = {}
-        self._open: dict[str, _TiffImage] = {}
+        self._open: dict = {}
         self._chan_index: dict[str, dict[str, int]] = {}
         self.images = []
         per_names, per_px = [], []
-        for f in files:
-            name = self._image_name(f)
+        for e in entries:
+            name, f = e if isinstance(e, tuple) else (self._image_name(e), e)
+            f = str(f)
             if name in self._paths:
-                raise ValueError(f"two files give the image name {name}: {self._paths[name]} and {f}")
-            t = _TiffImage(str(f))
+                raise ValueError(f"two images are called {name}: {self._paths[name]} and {f}")
+            t = self._open_image(f)
             try:
                 names, px = self._metadata(t)
                 n = t.n_channels
                 if channel_names:
                     if len(channel_names) != n:
-                        raise ValueError(f"channel_names has {len(channel_names)} entries, {f.name} has {n} channels")
+                        raise ValueError(f"channel_names has {len(channel_names)} entries, {name} has {n} channels")
                     names = list(channel_names)
                 elif not names or len(names) != n:
                     names = [f"ch{i}" for i in range(n)]
                 names = _dedupe(names)
-                self.images.append(ImageInfo(name, t.height, t.width, str(f)))
+                self.images.append(ImageInfo(name, t.height, t.width, f))
             finally:
                 t.close()
-            self._paths[name] = str(f)
+            self._paths[name] = f
             self._chan_index[name] = {c: i for i, c in enumerate(names)}
             per_names.append(names)
             per_px.append(px)
@@ -232,20 +242,20 @@ class _MultiTiffSource(Source):
                              "separate configs, or set source.pixel_size_um to use one value for all")
         self.pixel_size_um = float(ps[0])
 
-    def _tiff(self, image: str) -> _TiffImage:
+    def _handle(self, image: str):
         t = self._open.pop(image, None)
         if t is None:
             if image not in self._paths:
                 raise KeyError(image)
             while len(self._open) >= self.MAX_OPEN:
                 self._open.pop(next(iter(self._open))).close()
-            t = _TiffImage(self._paths[image])
+            t = self._open_image(self._paths[image])
         self._open[image] = t  # most recently used last
         return t
 
     def read(self, image, channel, bbox=None):
         ch = self.channel_names[channel] if isinstance(channel, int) else self.channel_names[self.channel_index(channel)]
-        return self._tiff(image).read(self._chan_index[image][ch], bbox)
+        return self._handle(image).read(self._chan_index[image][ch], bbox)
 
     def close(self):
         for t in self._open.values():
@@ -264,7 +274,7 @@ def _qptiff_channel_names(t: _TiffImage) -> list[str]:
     return names
 
 
-class QptiffSource(_MultiTiffSource):
+class QptiffSource(_MultiImageSource):
     """One .qptiff file, or a folder of them (one image each, same marker panel)."""
 
     def __init__(self, path: str, pixel_size_um=None, channel_names=None):
@@ -275,7 +285,7 @@ class QptiffSource(_MultiTiffSource):
         return _qptiff_channel_names(t), _tiff_pixel_size(t.series.pages[0])
 
 
-class OmeTiffSource(_MultiTiffSource):
+class OmeTiffSource(_MultiImageSource):
     def __init__(self, path: str, pixel_size_um=None, channel_names=None):
         self.path = path
         self._setup(_tiff_files(path, (".ome.tif", ".ome.tiff", ".tif", ".tiff"), "TIFF"), pixel_size_um, channel_names)
@@ -297,6 +307,173 @@ class OmeTiffSource(_MultiTiffSource):
                 elif mu and mu.group(1) in ("mm",):
                     px *= 1000.0
         return names, px or _tiff_pixel_size(t.series.pages[0])
+
+
+# ---------------------------------------------------------------------------- OME-Zarr
+_UNIT_UM = {"micrometer": 1.0, "micron": 1.0, "µm": 1.0, "μm": 1.0, "um": 1.0, "nanometer": 1e-3, "nm": 1e-3,
+            "millimeter": 1e3, "mm": 1e3, "centimeter": 1e4, "cm": 1e4, "meter": 1e6, "m": 1e6, "angstrom": 1e-4}
+
+
+def _ngff_attrs(group) -> dict:
+    """OME-NGFF metadata of a zarr group: under "ome" in 0.5 (Zarr v3), top level in 0.4 (Zarr v2)."""
+    a = dict(group.attrs)
+    return a["ome"] if isinstance(a.get("ome"), dict) else a
+
+
+def _ngff_scale(transforms) -> np.ndarray | None:
+    s = None
+    for t in transforms or []:
+        if isinstance(t, dict) and t.get("type") == "scale" and t.get("scale") is not None:
+            v = np.asarray(t["scale"], float)
+            s = v if s is None else s * v
+    return s
+
+
+def _ome_xml_channel_names(xml: str, series: int) -> list[str] | None:
+    images = re.findall(r"<(?:\w+:)?Image\b.*?</(?:\w+:)?Image>", xml, re.S)
+    if series < len(images):
+        return re.findall(r"<(?:\w+:)?Channel\b[^>]*?\bName=\"([^\"]*)\"", images[series]) or None
+    return None
+
+
+def _zarr_kind(p: Path) -> str | None:
+    """"image" (OME-NGFF multiscales), "bioformats2raw" (a collection of series) or None."""
+    if not p.is_dir() or not ((p / "zarr.json").exists() or (p / ".zattrs").exists()):
+        return None
+    import zarr
+
+    try:
+        g = zarr.open_group(str(p), mode="r")
+    except Exception:  # an array, or not zarr at all
+        return None
+    a = dict(g.attrs)
+    meta = _ngff_attrs(g)
+    if "bioformats2raw.layout" in a or "bioformats2raw.layout" in meta:
+        return "bioformats2raw"
+    if meta.get("multiscales"):
+        return "image"
+    return None
+
+
+class _ZarrImage:
+    """Full-resolution level of one OME-NGFF (0.4 or 0.5) multiscale image; reads only the chunks
+    a bounding box needs."""
+
+    def __init__(self, path: str):
+        import zarr
+
+        self.path = str(path)
+        g = zarr.open_group(self.path, mode="r")
+        meta = _ngff_attrs(g)
+        ms = meta.get("multiscales")
+        if not ms:
+            raise ValueError(f"{path}: no OME-NGFF multiscales metadata")
+        m = ms[0]
+        self.version = str(meta.get("version") or m.get("version") or "")
+        self.levels = [d["path"] for d in m["datasets"]]
+        self.arr = g[self.levels[0]]
+        axes = m.get("axes") or ["t", "c", "z", "y", "x"][-self.arr.ndim:]  # 0.1-0.3: no or plain axes
+        self.axis_names = [str(a["name"] if isinstance(a, dict) else a).lower() for a in axes]
+        if len(self.axis_names) != self.arr.ndim or "x" not in self.axis_names or "y" not in self.axis_names:
+            raise ValueError(f"{path}: axes {self.axis_names} do not fit the array of shape {self.arr.shape}")
+        types = [a.get("type") if isinstance(a, dict) else None for a in axes]
+        self.caxis = next((i for i, (n, t) in enumerate(zip(self.axis_names, types)) if t == "channel" or n == "c"), None)
+        shape = dict(zip(self.axis_names, self.arr.shape))
+        for i, (n, k) in enumerate(zip(self.axis_names, self.arr.shape)):
+            if n not in ("x", "y") and i != self.caxis and k != 1:
+                raise ValueError(f"{path}: axis {n} has size {k}; only 2-D multichannel images are supported")
+        self.height, self.width = shape["y"], shape["x"]
+        self.n_channels = self.arr.shape[self.caxis] if self.caxis is not None else 1
+        # pixel size: scale of the full-resolution level (times a multiscale-wide scale) on x
+        xi = self.axis_names.index("x")
+        s0, sg = _ngff_scale(m["datasets"][0].get("coordinateTransformations")), _ngff_scale(m.get("coordinateTransformations"))
+        sx = (s0[xi] if s0 is not None else 1.0) * (sg[xi] if sg is not None else 1.0)
+        unit = axes[xi].get("unit") if isinstance(axes[xi], dict) else None
+        self.pixel_size_um = None
+        if unit:
+            f = _UNIT_UM.get(str(unit).lower())
+            if f is None:
+                log.warning("%s: unknown unit %r of axis x; set source.pixel_size_um", path, unit)
+            else:
+                self.pixel_size_um = float(sx) * f
+        elif sx != 1.0:
+            log.info("%s: axis x has no unit; reading its scale %g as µm", path, sx)
+            self.pixel_size_um = float(sx)
+        # channel names: omero labels, else the OME-XML of a bioformats2raw collection
+        self.channel_names = None
+        om = meta.get("omero") or {}
+        labels = [c.get("label") for c in om.get("channels") or [] if isinstance(c, dict)]
+        if labels and len(labels) == self.n_channels and all(labels):
+            self.channel_names = [str(x) for x in labels]
+        else:
+            root, me = Path(self.path).parent, Path(self.path).name
+            xml = root / "OME" / "METADATA.ome.xml"
+            if me.isdigit() and xml.exists():
+                names = _ome_xml_channel_names(xml.read_text(encoding="utf-8", errors="replace"), int(me))
+                if names and len(names) == self.n_channels:
+                    self.channel_names = names
+
+    def read(self, c: int, bbox=None) -> np.ndarray:
+        y0, y1, x0, x1 = bbox if bbox is not None else (0, self.height, 0, self.width)
+        idx = tuple(slice(y0, y1) if n == "y" else slice(x0, x1) if n == "x" else c if i == self.caxis else 0
+                    for i, n in enumerate(self.axis_names))
+        return np.asarray(self.arr[idx])
+
+    def close(self):
+        pass
+
+
+def _zarr_stem(p: Path) -> str:
+    return re.sub(r"\.(ome\.)?zarr$", "", p.name, flags=re.I) or p.name
+
+
+def _ngff_entries(p: Path, top=True) -> list[tuple[str, str]]:
+    """(image name, group path) of every image under `p`: one OME-NGFF image, the series of a
+    bioformats2raw collection, or (at the top level) a folder of either."""
+    kind = _zarr_kind(p)
+    if kind == "image":
+        return [(_zarr_stem(p), str(p))]
+    if kind == "bioformats2raw":
+        series = sorted((d for d in p.iterdir() if d.name.isdigit() and _zarr_kind(d) == "image"), key=lambda d: int(d.name))
+        if not series:
+            raise ValueError(f"{p}: bioformats2raw layout without image series")
+        first = _ZarrImage(str(series[0]))
+        keep = [series[0]]
+        for d in series[1:]:
+            t = _ZarrImage(str(d))
+            if t.n_channels == first.n_channels:
+                keep.append(d)
+            else:
+                log.info("%s: series %s skipped (%d channels, %d x %d px: a label or overview image?)",
+                         p.name, d.name, t.n_channels, t.width, t.height)
+        stem = _zarr_stem(p)
+        return [(stem if len(keep) == 1 else f"{stem}_s{d.name}", str(d)) for d in keep]
+    if top and p.is_dir():
+        out = []
+        for d in sorted(x for x in p.iterdir() if x.is_dir() and not x.name.startswith(".")):
+            if _zarr_kind(d):
+                out += _ngff_entries(d, top=False)
+        if out:
+            return out
+    if not p.exists():
+        raise FileNotFoundError(str(p))
+    raise ValueError(f"{p}: no OME-Zarr image found (looked for OME-NGFF 0.4/0.5 multiscales metadata, "
+                     "a bioformats2raw layout, or a folder of .zarr images)")
+
+
+class OmeZarrSource(_MultiImageSource):
+    """OME-Zarr (OME-NGFF 0.4 or 0.5): one image, the series of a bioformats2raw collection
+    (series with the channel count of series 0), or a folder of .zarr images."""
+
+    def __init__(self, path: str, pixel_size_um=None, channel_names=None):
+        self.path = path
+        self._setup(_ngff_entries(Path(path)), pixel_size_um, channel_names)
+
+    def _open_image(self, path):
+        return _ZarrImage(path)
+
+    def _metadata(self, t):
+        return t.channel_names, t.pixel_size_um
 
 
 # ---------------------------------------------------------------------------- PNG folders
@@ -415,7 +592,9 @@ def open_source(cfg) -> Source:
         return QptiffSource(s["path"], s.get("pixel_size_um"), s.get("channel_names"))
     if t == "ome_tiff":
         return OmeTiffSource(s["path"], s.get("pixel_size_um"), s.get("channel_names"))
+    if t == "ome_zarr":
+        return OmeZarrSource(s["path"], s.get("pixel_size_um"), s.get("channel_names"))
     if t == "png_folder":
         return PngFolderSource(s["path"], s.get("pixel_size_um"), s.get("channel_name_regex"),
                                s.get("channel_names"), image_dir=Path(cfg["output"]) / "images")
-    raise ValueError(f"unknown source.type {t!r} (qptiff, ome_tiff, png_folder)")
+    raise ValueError(f"unknown source.type {t!r} (qptiff, ome_tiff, ome_zarr, png_folder)")

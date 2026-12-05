@@ -49,7 +49,7 @@ Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` tic
 
 ```bash
 cd my_project
-vollmilch init                                  # questions; or --mute [--type qptiff|ome_tiff|png_folder] [--melc]
+vollmilch init                                  # questions; or --mute [--type qptiff|ome_tiff|ome_zarr|png_folder] [--melc]
 vollmilch inspect config.yaml                   # channels, pixel size, samples; checks channel names
 vollmilch segment config.yaml                   # resumable; --samples A,B  --force  --reuse-segmentation
 vollmilch cofactors config.yaml                 # optional: tune asinh cofactors -> vollmilch_out/cofactors/cofactors.html
@@ -75,10 +75,11 @@ python tests/make_synthetic.py data && vollmilch run examples/demo_synthetic.yam
 | `qptiff` | Akoya / PerkinElmer `.qptiff`, or a folder of them (one image each) | `<Biomarker>` / `<Name>` of each page | TIFF resolution tags |
 | `png_folder` | one image per channel (`.png`, also `.tif`); one folder = one image, or a folder of such folders | file name (`channel_name_regex` strips prefixes like `01_`) | **`pixel_size_um` required** |
 | `ome_tiff` | one `.ome.tif` or a folder of them | OME `Channel Name` | OME `PhysicalSizeX` |
+| `ome_zarr` | OME-Zarr (OME-NGFF 0.4 or 0.5): one `.ome.zarr`, a bioformats2raw folder (its series; label/overview series are skipped) or a folder of `.zarr` images | `omero` channel labels, else the bioformats2raw OME-XML | `scale` of the full-resolution level with the axis `unit` |
 
-Large files are read lazily, one channel and one region at a time.
+Large files are read lazily, one channel and one region at a time. OME-Zarr is read with zarr-python ≥ 3 (local folders; NGFF 0.4 uses the Zarr v2 format, 0.5 the v3 format), so no `ome-zarr` package is needed.
 
-With several `qptiff`/`ome_tiff` files, channels are matched by name (they may come in a different order; channels missing from some files are left out with a warning). All images share one pixel size: files that differ by more than 1% are refused, unless `pixel_size_um` is set, which then applies to all of them.
+With several `qptiff`/`ome_tiff`/`ome_zarr` images, channels are matched by name (they may come in a different order; channels missing from some files are left out with a warning). All images share one pixel size: files that differ by more than 1% are refused, unless `pixel_size_um` is set, which then applies to all of them.
 
 For PNG sources, vollmilch writes `vollmilch_out/images/<image>.ome.tif` (all channels, named, with pixel size). Open that in QuPath so the exported cells line up.
 

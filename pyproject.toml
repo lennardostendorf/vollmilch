@@ -8,14 +8,14 @@ dynamic = ["version"]  # from src/vollmilch/__init__.py
 description = "Multiplex histology: Cellpose-SAM segmentation, per-cell features, interactive HTML gating and QuPath round trip"
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.24",
     "scipy>=1.10",
     "scikit-image>=0.21",
     "tifffile>=2023.7.10",
     "imagecodecs",
-    "zarr>=2.16",
+    "zarr>=3.3",  # OME-NGFF 0.5 (Zarr v3 format); tifffile's zarr access to TIFFs
     "pandas>=2.0",
     "pyarrow>=12",
     "pyyaml>=6",

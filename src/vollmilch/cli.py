@@ -76,6 +76,10 @@ def write_template(a, out: Path):
         txt = _sub(txt, "type: qptiff ", "type: ome_tiff")
         txt = _sub(txt, SRC_PATH_LINE,
                    "path: data/image.ome.tif      # <- your image, or a folder of .ome.tif files")
+    elif kind == "ome_zarr":
+        txt = _sub(txt, "type: qptiff ", "type: ome_zarr")
+        txt = _sub(txt, SRC_PATH_LINE,
+                   "path: data/image.ome.zarr     # <- your image (OME-NGFF 0.4/0.5, bioformats2raw), or a folder of .zarr images")
     if a.melc:  # MELC preset: known pixel size, markers measured over the whole cell
         txt = _sub(txt, "# vollmilch configuration\n", "# vollmilch configuration (MELC preset: vollmilch init --melc)\n")
         txt = _sub(txt, px_line, f"  pixel_size_um: {MELC_PIXEL_SIZE_UM}          # MELC; overrides file metadata\n")
@@ -254,7 +258,7 @@ def main(argv=None):
     s.add_argument("-o", "--output", default="config.yaml")
     s.add_argument("--mute", action="store_true",
                    help="no questions: write the commented template to edit by hand")
-    s.add_argument("--type", choices=["qptiff", "png_folder", "ome_tiff"],
+    s.add_argument("--type", choices=["qptiff", "png_folder", "ome_tiff", "ome_zarr"],
                    help="image source (default: detected from the image; with --mute qptiff, or png_folder with --melc)")
     s.add_argument("--melc", action="store_true",
                    help=f"MELC preset: markers measured in the cell compartment, {MELC_PIXEL_SIZE_UM} µm/px (asked only if the "
