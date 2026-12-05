@@ -31,6 +31,7 @@ class ImageInfo:
     height: int
     width: int
     path: str  # file to open in QuPath
+    series: int = 0  # series (OME Image) in a multi-image TIFF
 
 
 def _dedupe(names):
@@ -80,10 +81,11 @@ class Source:
 class _TiffImage:
     """Level-0 array of one TIFF series, read lazily through zarr where possible."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, series: int = 0):
         self.path = path
         self.tf = tifffile.TiffFile(path)
-        self.series = self.tf.series[0]
+        self.series_index = series
+        self.series = self.tf.series[series]
         axes = self.series.axes.upper()
         shape = self.series.shape
         # keep C, Y, X; other axes must be singleton
@@ -179,26 +181,27 @@ class _MultiImageSource(Source):
     def _image_name(self, f: Path) -> str:
         return f.stem
 
-    def _open_image(self, path: str):
-        return _TiffImage(path)
+    def _open_image(self, path: str, series: int = 0):
+        return _TiffImage(path, series)
 
     def _metadata(self, t) -> tuple[list[str] | None, float | None]:
         """(channel names or None, pixel size in µm or None) of one opened image."""
         raise NotImplementedError
 
     def _setup(self, entries, pixel_size_um=None, channel_names=None):
-        """entries: (name, path) pairs, or file paths (named by _image_name)."""
+        """entries: (name, path) or (name, path, series), or file paths (named by _image_name)."""
         self._paths: dict[str, str] = {}
+        self._series: dict[str, int] = {}
         self._open: dict = {}
         self._chan_index: dict[str, dict[str, int]] = {}
         self.images = []
         per_names, per_px = [], []
         for e in entries:
-            name, f = e if isinstance(e, tuple) else (self._image_name(e), e)
+            name, f, series = (*e, 0)[:3] if isinstance(e, tuple) else (self._image_name(e), e, 0)
             f = str(f)
             if name in self._paths:
                 raise ValueError(f"two images are called {name}: {self._paths[name]} and {f}")
-            t = self._open_image(f)
+            t = self._open_image(f, series)
             try:
                 names, px = self._metadata(t)
                 n = t.n_channels
@@ -209,10 +212,11 @@ class _MultiImageSource(Source):
                 elif not names or len(names) != n:
                     names = [f"ch{i}" for i in range(n)]
                 names = _dedupe(names)
-                self.images.append(ImageInfo(name, t.height, t.width, f))
+                self.images.append(ImageInfo(name, t.height, t.width, f, series))
             finally:
                 t.close()
             self._paths[name] = f
+            self._series[name] = series
             self._chan_index[name] = {c: i for i, c in enumerate(names)}
             per_names.append(names)
             per_px.append(px)
@@ -249,7 +253,7 @@ class _MultiImageSource(Source):
                 raise KeyError(image)
             while len(self._open) >= self.MAX_OPEN:
                 self._open.pop(next(iter(self._open))).close()
-            t = self._open_image(self._paths[image])
+            t = self._open_image(self._paths[image], self._series[image])
         self._open[image] = t  # most recently used last
         return t
 
@@ -285,33 +289,110 @@ class QptiffSource(_MultiImageSource):
         return _qptiff_channel_names(t), _tiff_pixel_size(t.series.pages[0])
 
 
+def _ome_image_blocks(xml: str) -> list[str]:
+    return re.findall(r"<(?:\w+:)?Image\b.*?</(?:\w+:)?Image>", xml, re.S)
+
+
+def _ome_block_channels(block: str) -> list[str] | None:
+    return re.findall(r"<(?:\w+:)?Channel\b[^>]*?\bName=\"([^\"]*)\"", block) or None
+
+
+def _ome_block_pixel_size(block: str) -> float | None:
+    m = re.search(r"<(?:\w+:)?Pixels\b[^>]*>", block)
+    if not m:
+        return None
+    tag = m.group(0)
+    v = re.search(r"\bPhysicalSizeX=\"([0-9.eE+-]+)\"", tag)
+    if not v:
+        return None
+    u = re.search(r"\bPhysicalSizeXUnit=\"([^\"]+)\"", tag)
+    f = _UNIT_UM.get(u.group(1).lower(), None) if u else 1.0  # OME default unit: µm
+    if f is None:
+        log.warning("unknown PhysicalSizeXUnit %r; set source.pixel_size_um", u.group(1))
+        return None
+    return float(v.group(1)) * f
+
+
+def _ome_image_block(xml: str, tf, index: int) -> str | None:
+    """The OME <Image> of tifffile series `index`: tifffile lists them in document order; if the
+    counts differ (e.g. images stored in other files), match the series name."""
+    blocks = _ome_image_blocks(xml)
+    if len(blocks) == len(tf.series):
+        return blocks[index]
+    name = tf.series[index].name
+    if name:
+        hits = [b for b in blocks if re.match(rf"<(?:\w+:)?Image\b[^>]*\bName=\"{re.escape(name)}\"", b)]
+        if len(hits) == 1:
+            return hits[0]
+    return blocks[index] if index < len(blocks) else None
+
+
+def _series_channels(s) -> tuple[str, int]:
+    """(channel axis, channel count): C for channels, S for RGB samples (label/macro images)."""
+    shp = dict(zip(s.axes.upper(), s.shape))
+    if "C" in shp and shp["C"] > 1:
+        return "C", shp["C"]
+    if "S" in shp and shp["S"] > 1:
+        return "S", shp["S"]
+    return "C", 1
+
+
+def _series_is_2d(s) -> bool:
+    return all(n == 1 for ax, n in zip(s.axes.upper(), s.shape) if ax not in "CYXS")
+
+
 class OmeTiffSource(_MultiImageSource):
+    """One OME-TIFF or a folder of them. A file with several images (OME <Image>s: ROIs, scenes)
+    gives one image per series with the channel count of series 0; other series (label, macro,
+    overview images) are skipped. Names: the OME image names when unique, else <file>_s<n>."""
+
     def __init__(self, path: str, pixel_size_um=None, channel_names=None):
         self.path = path
-        self._setup(_tiff_files(path, (".ome.tif", ".ome.tiff", ".tif", ".tiff"), "TIFF"), pixel_size_um, channel_names)
+        entries = []
+        for f in _tiff_files(path, (".ome.tif", ".ome.tiff", ".tif", ".tiff"), "TIFF"):
+            entries += self._series_entries(f)
+        self._setup(entries, pixel_size_um, channel_names)
 
     def _image_name(self, f):
         return re.sub(r"\.ome$", "", f.stem)
+
+    def _series_entries(self, f: Path) -> list[tuple[str, str, int]]:
+        from .regions import safe_name
+
+        stem = self._image_name(f)
+        with tifffile.TiffFile(f) as tf:
+            ser = list(tf.series)
+            if not tf.ome_metadata or len(ser) == 1:
+                return [(stem, str(f), 0)]
+            n0, keep = _series_channels(ser[0]), [0]
+            for i, s in enumerate(ser[1:], 1):
+                if _series_channels(s) == n0 and _series_is_2d(s):
+                    keep.append(i)
+                else:
+                    log.info("%s: series %d (%s%s) skipped: other channels or dimensions than series 0 (a label, "
+                             "macro or overview image?)", f.name, i, f"{s.name}, " if s.name else "",
+                             " x ".join(f"{a}{n}" for a, n in zip(s.axes, s.shape)))
+            if len(keep) == 1:
+                return [(stem, str(f), 0)]
+            names = [safe_name(ser[i].name) if ser[i].name else "" for i in keep]
+            if all(names) and len(set(names)) == len(names):
+                return [(f"{stem}_{n}", str(f), i) for n, i in zip(names, keep)]
+            return [(f"{stem}_s{i}", str(f), i) for i in keep]
 
     def _metadata(self, t):
         names, px = None, None
         ome = t.tf.ome_metadata
         if ome:
-            names = re.findall(r"<Channel\b[^>]*?\bName=\"([^\"]*)\"", ome)
-            m = re.search(r"PhysicalSizeX=\"([0-9.eE+-]+)\"", ome)
-            if m:
-                px = float(m.group(1))
-                mu = re.search(r"PhysicalSizeXUnit=\"([^\"]+)\"", ome)
-                if mu and mu.group(1) in ("nm",):
-                    px /= 1000.0
-                elif mu and mu.group(1) in ("mm",):
-                    px *= 1000.0
+            block = _ome_image_block(ome, t.tf, t.series_index)
+            if block:
+                names, px = _ome_block_channels(block), _ome_block_pixel_size(block)
         return names, px or _tiff_pixel_size(t.series.pages[0])
 
 
 # ---------------------------------------------------------------------------- OME-Zarr
 _UNIT_UM = {"micrometer": 1.0, "micron": 1.0, "µm": 1.0, "μm": 1.0, "um": 1.0, "nanometer": 1e-3, "nm": 1e-3,
-            "millimeter": 1e3, "mm": 1e3, "centimeter": 1e4, "cm": 1e4, "meter": 1e6, "m": 1e6, "angstrom": 1e-4}
+            "millimeter": 1e3, "mm": 1e3, "centimeter": 1e4, "cm": 1e4, "meter": 1e6, "m": 1e6, "angstrom": 1e-4,
+            "å": 1e-4}
 
 
 def _ngff_attrs(group) -> dict:
@@ -330,10 +411,8 @@ def _ngff_scale(transforms) -> np.ndarray | None:
 
 
 def _ome_xml_channel_names(xml: str, series: int) -> list[str] | None:
-    images = re.findall(r"<(?:\w+:)?Image\b.*?</(?:\w+:)?Image>", xml, re.S)
-    if series < len(images):
-        return re.findall(r"<(?:\w+:)?Channel\b[^>]*?\bName=\"([^\"]*)\"", images[series]) or None
-    return None
+    blocks = _ome_image_blocks(xml)
+    return _ome_block_channels(blocks[series]) if series < len(blocks) else None
 
 
 def _zarr_kind(p: Path) -> str | None:
@@ -469,7 +548,7 @@ class OmeZarrSource(_MultiImageSource):
         self.path = path
         self._setup(_ngff_entries(Path(path)), pixel_size_um, channel_names)
 
-    def _open_image(self, path):
+    def _open_image(self, path, series=0):
         return _ZarrImage(path)
 
     def _metadata(self, t):
