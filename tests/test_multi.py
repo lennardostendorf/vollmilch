@@ -3,6 +3,7 @@ by name, one pixel size, files opened lazily), several GeoJSON files per image, 
 rules for TMAs (same-name merge, detections and missing cores skipped, overlap warning)."""
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 
@@ -266,3 +267,77 @@ def test_wizard_folder_of_qptiffs(tmp_path):
     assert any("2 region(s) in image s1: A-1, A-2" in m for m in ui.log)
     cfg = load_config(tmp_path / "config.yaml")
     assert [r.sample for r in get_regions(cfg, open_source(cfg))] == ["s1_A-1", "s1_A-2", "s2"]
+
+
+# ---------------------------------------------------------------------------- multi-image OME-TIFF
+def write_multi_ometiff(path, rois, px=0.5, macro=True):
+    """OME-TIFF with several <Image>s as from MCD Viewer / bfconvert: rois = [(name, stack, channels)],
+    plus an RGB macro image after the first ROI."""
+    with tifffile.TiffWriter(path, ome=True) as tw:
+        for k, (name, st, chans) in enumerate(rois):
+            md = {"axes": "CYX", "Channel": {"Name": chans}, "PhysicalSizeX": px, "PhysicalSizeY": px}
+            if name:
+                md["Name"] = name
+            tw.write(st, photometric="minisblack", metadata=md)
+            if k == 0 and macro:
+                tw.write(np.zeros((30, 40, 3), np.uint8), photometric="rgb", metadata={"axes": "YXS", "Name": "macro"})
+
+
+def test_multi_image_ome_tiff(tmp_path, caplog):
+    from vollmilch.sources import OmeTiffSource
+
+    a = np.stack([np.full((50, 60), ALL.index(c), np.uint16) for c in ["DAPI", "CD3", "CD8"]])
+    b = np.stack([np.full((40, 70), 10 + ALL.index(c), np.uint16) for c in ["CD8", "DAPI", "CD3"]])
+    write_multi_ometiff(tmp_path / "mcd.ome.tif", [("ROI 001", a, ["DAPI", "CD3", "CD8"]), ("ROI 002", b, ["CD8", "DAPI", "CD3"])])
+    with caplog.at_level(logging.INFO, "vollmilch"):
+        src = OmeTiffSource(str(tmp_path / "mcd.ome.tif"))
+    # one image per ROI, named after the OME image names; the macro is skipped; names per <Image>
+    assert [(im.name, im.series, im.height, im.width) for im in src.images] == [
+        ("mcd_ROI_001", 0, 50, 60), ("mcd_ROI_002", 2, 40, 70)]
+    assert src.channel_names == ["DAPI", "CD3", "CD8"] and src.pixel_size_um == pytest.approx(0.5)
+    assert "series 1 (macro" in caplog.text
+    assert src.read("mcd_ROI_002", "CD3")[0, 0] == 10 + ALL.index("CD3")
+    assert src.read("mcd_ROI_001", "CD8")[0, 0] == ALL.index("CD8")
+    # without names (or with duplicates): <file>_s<series>
+    write_multi_ometiff(tmp_path / "x.ome.tif", [("", a, ["DAPI", "CD3", "CD8"]), ("", a, ["DAPI", "CD3", "CD8"])], macro=False)
+    write_multi_ometiff(tmp_path / "y.ome.tif", [("R", a, ["DAPI", "CD3", "CD8"]), ("R", a, ["DAPI", "CD3", "CD8"])], macro=False)
+    with tifffile.TiffFile(tmp_path / "x.ome.tif") as tf:  # tifffile names them Image0, ...: remove the names
+        xml, arrs = re.sub(r' Name="Image\d+"', "", tf.ome_metadata), [s.asarray() for s in tf.series]
+    with tifffile.TiffWriter(tmp_path / "x.ome.tif") as tw:
+        for k, arr in enumerate(arrs):
+            tw.write(arr, photometric="minisblack", description=xml if k == 0 else None, metadata=None)
+    for f in ("x", "y"):
+        assert [im.name for im in OmeTiffSource(str(tmp_path / f"{f}.ome.tif")).images] == [f"{f}_s0", f"{f}_s1"]
+    # a single-image OME-TIFF keeps its plain name
+    tifffile.imwrite(tmp_path / "one.ome.tif", a, ome=True, metadata={"axes": "CYX", "Channel": {"Name": ["DAPI", "CD3", "CD8"]},
+                                                                     "PhysicalSizeX": 0.5, "PhysicalSizeY": 0.5})
+    assert [im.name for im in OmeTiffSource(str(tmp_path / "one.ome.tif")).images] == ["one"]
+
+
+def test_multi_image_ome_tiff_segment(tmp_path):
+    from vollmilch.pipeline import load_cells, run_segmentation
+
+    ms.make_qptiff(tmp_path / "slide.qptiff")
+    with tifffile.TiffFile(tmp_path / "slide.qptiff") as tf:
+        st = tf.series[0].asarray()
+    chans = list(ms.CHANNELS)
+    roi_a, roi_b = st[:, 450:1050, 300:1000], st[:, 450:1050, 1550:2250]
+    write_multi_ometiff(tmp_path / "rois.ome.tif", [("A", roi_a, chans), ("B", roi_b[::-1], chans[::-1])], px=0.4977)
+    (tmp_path / "config.yaml").write_text(
+        "project: m\noutput: out\nsource: {type: ome_tiff, path: rois.ome.tif}\nregions: {type: none}\n"
+        "segmentation: {backend: watershed, mode: expand}\nthumbnails: {max_per_sample: 50}\n")
+    cfg = load_config(tmp_path / "config.yaml")
+    run_segmentation(cfg)
+    df = load_cells(cfg)
+    assert set(df["sample"]) == {"rois_A", "rois_B"} and (df.groupby("sample").size() > 100).all()
+    meta = json.loads((cfg.sample_dir("rois_B") / "meta.json").read_text())
+    assert meta["image_series"] == 2 and meta["image_path"] == str(tmp_path / "rois.ome.tif")
+    # ROI B (channels stored in reverse order) measures the same as the same pixels in a file of their own
+    tifffile.imwrite(tmp_path / "b.ome.tif", roi_b, ome=True, metadata={"axes": "CYX", "Channel": {"Name": chans},
+                                                                       "PhysicalSizeX": 0.4977, "PhysicalSizeY": 0.4977})
+    (tmp_path / "b.yaml").write_text((tmp_path / "config.yaml").read_text().replace("rois.ome.tif", "b.ome.tif").replace("out\n", "out_b\n"))
+    cfg_b = load_config(tmp_path / "b.yaml")
+    run_segmentation(cfg_b)
+    single = load_cells(cfg_b)
+    both = df[df["sample"] == "rois_B"]
+    assert len(both) == len(single) and np.allclose(both["CD3:cell:mean"].to_numpy(), single["CD3:cell:mean"].to_numpy())

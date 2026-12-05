@@ -103,7 +103,8 @@ def process_sample(source, region, cfg, backend=None, force=False, reuse_segment
     meta.update({
         "complete": True, "n_objects": n, "pixel_size_um": source.pixel_size_um,
         "segmentation_mode": cfg["segmentation"]["mode"], "backend": cfg["segmentation"]["backend"],
-        "image_path": source.image(region.image).path, "seconds": round(time.time() - t0, 1),
+        "image_path": source.image(region.image).path, "image_series": source.image(region.image).series,
+        "seconds": round(time.time() - t0, 1),
     })
     if spot_summary:
         meta["spots"] = spot_summary

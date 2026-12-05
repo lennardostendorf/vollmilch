@@ -74,7 +74,7 @@ python tests/make_synthetic.py data && vollmilch run examples/demo_synthetic.yam
 |---|---|---|---|
 | `qptiff` | Akoya / PerkinElmer `.qptiff`, or a folder of them (one image each) | `<Biomarker>` / `<Name>` of each page | TIFF resolution tags |
 | `png_folder` | one image per channel (`.png`, also `.tif`); one folder = one image, or a folder of such folders | file name (`channel_name_regex` strips prefixes like `01_`) | **`pixel_size_um` required** |
-| `ome_tiff` | one `.ome.tif` or a folder of them | OME `Channel Name` | OME `PhysicalSizeX` |
+| `ome_tiff` | one `.ome.tif` or a folder of them; a file with several images (ROIs or scenes, e.g. from MCD Viewer or bfconvert) gives one image per series, named `<file>_<OME image name>` (or `<file>_s<n>`); label/macro images are skipped | OME `Channel Name` of that image | OME `PhysicalSizeX` of that image |
 | `ome_zarr` | OME-Zarr (OME-NGFF 0.4 or 0.5): one `.ome.zarr`, a bioformats2raw folder (its series; label/overview series are skipped) or a folder of `.zarr` images | `omero` channel labels, else the bioformats2raw OME-XML | `scale` of the full-resolution level with the axis `unit` |
 
 Large files are read lazily, one channel and one region at a time. OME-Zarr is read with zarr-python ≥ 3 (local folders; NGFF 0.4 uses the Zarr v2 format, 0.5 the v3 format), so no `ome-zarr` package is needed.
