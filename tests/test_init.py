@@ -1,4 +1,4 @@
-"""vollmilch init: the plain template (--mute, every --type and the MELC preset) and the
+"""vollmilch init: the plain template (--mute, every --type) and the
 interactive wizard (driven by a scripted prompter) write configs that load with the intended values."""
 import re
 import sys
@@ -21,8 +21,6 @@ from vollmilch.wizard import (PlainPrompter, ScriptedPrompter, TerminalPrompter,
     (["--type", "ome_tiff"], {"type": "ome_tiff", "px": None, "regions": "geojson", "comps": ["nucleus", "cell"]}),
     (["--type", "ome_zarr"], {"type": "ome_zarr", "px": None, "regions": "geojson", "comps": ["nucleus", "cell"]}),
     (["--type", "png_folder"], {"type": "png_folder", "px": 0.5, "regions": "none", "comps": ["nucleus", "cell"]}),
-    (["--melc"], {"type": "png_folder", "px": 0.325, "regions": "none", "comps": ["cell"]}),
-    (["--melc", "--type", "ome_tiff"], {"type": "ome_tiff", "px": 0.325, "regions": "geojson", "comps": ["cell"]}),
 ])
 def test_init_mute(tmp_path, args, expect):
     p = tmp_path / "config.yaml"
@@ -34,8 +32,11 @@ def test_init_mute(tmp_path, args, expect):
     assert cfg["features"]["compartments"] == expect["comps"]
     assert str(tmp_path / "data") in cfg["source"]["path"]
     assert cfg["spots"]["channels"] == []
-    if "--melc" in args:
-        assert cfg["report"]["compartments"] == ["cell"] and "MELC preset" in p.read_text()
+
+
+def test_init_melc_flag_is_gone(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["init", "--mute", "--melc", "-o", str(tmp_path / "c.yaml")])
 
 
 def test_init_without_terminal_writes_template(tmp_path, capsys):
@@ -171,7 +172,7 @@ def test_suggest_cofactor(tmp_path):
     assert suggest_cofactor("ome_tiff", tmp_path / "missing.ome.tif", None, ["A"]) == 5.0
 
 
-def test_wizard_png_asks_pixel_size_and_melc(tmp_path):
+def test_wizard_png_asks_pixel_size(tmp_path):
     ms.make_png(tmp_path / "data")
     out = tmp_path / "sub" / "config.yaml"
     out.parent.mkdir()
@@ -185,13 +186,14 @@ def test_wizard_png_asks_pixel_size_and_melc(tmp_path):
     # one cofactor, suggested from the pixels (synthetic background ~ Poisson(80..120)); no samples.csv: no batch question
     assert 80 < cfg["transform"]["cofactor"] < 400 and not cfg["transform"].get("_cofactors_file")
     assert not any("Harmony" in q for q in ui.asked) and cfg["embedding"]["batch_key"] == "sample"
-    # MELC preset: the size is offered as default, markers in the cell compartment
+    # what --melc used to preset, answered in the wizard: MELC pixel size, markers over the whole cell
     out2 = tmp_path / "melc.yaml"
-    ui = ScriptedPrompter({"Image file": "data", "Regions": "whole images"})
-    run_wizard(out2, ui, melc=True, cwd=tmp_path)
+    ui = ScriptedPrompter({"Image file": "data", "Pixel size": "0.325", "Regions": "whole images",
+                           "Measure markers in": "cell"})
+    run_wizard(out2, ui, cwd=tmp_path)
     cfg = load_config(out2)
     assert cfg["source"]["pixel_size_um"] == 0.325 and cfg["features"]["compartments"] == ["cell"]
-    assert "MELC preset" in out2.read_text()
+    assert cfg["report"]["compartments"] == ["cell"]
 
 
 def test_wizard_retries_bad_path(tmp_path, project):

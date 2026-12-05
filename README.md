@@ -45,11 +45,11 @@ my_project/
 
 Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` ticks all or none, Enter confirms (on Windows: type the numbers). Everything else keeps the defaults in the file, with comments to change them later; a `samples.csv` next to the images is used automatically and the nuclear stain is left out of the UMAP. At the end it lists the samples it found. `vollmilch init --mute` writes the plain template instead, to edit by hand (also what happens when input is not a terminal). Relative paths in the config count from the config file. `vollmilch inspect` then checks that the images, channels and regions are found, before anything long runs.
 
-**MELC data:** `vollmilch init --melc` measures markers over the whole cell and offers 0.325 µm/px when the files carry no pixel size (with `--mute`: PNG folders, one PNG per marker, file name = marker name, each field of view in its own folder `data/<fov>/<marker>.png`; `--melc --type ome_tiff` for OME-TIFF exports).
+**MELC data:** answer the pixel-size question with 0.325 µm/px if the files carry none, and measure markers in the whole cell. PNG exports: one PNG per marker, file name = marker name, each field of view in its own folder `data/<fov>/<marker>.png`.
 
 ```bash
 cd my_project
-vollmilch init                                  # questions; or --mute [--type qptiff|ome_tiff|ome_zarr|png_folder] [--melc]
+vollmilch init                                  # questions; or --mute [--type qptiff|ome_tiff|ome_zarr|png_folder]
 vollmilch inspect config.yaml                   # channels, pixel size, samples; checks channel names
 vollmilch segment config.yaml                   # resumable; --samples A,B  --force  --reuse-segmentation
 vollmilch cofactors config.yaml                 # optional: tune asinh cofactors -> vollmilch_out/cofactors/cofactors.html
