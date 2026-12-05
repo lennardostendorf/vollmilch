@@ -8,7 +8,7 @@ output: vollmilch_out            # all results go here
 
 # ---------------------------------------------------------------- image source
 source:
-  type: qptiff                  # qptiff | png_folder | ome_tiff
+  type: qptiff                  # qptiff | png_folder | ome_tiff | ome_zarr
   path: data/slide.qptiff       # <- your image; qptiff/ome_tiff: also a folder of them (one image each)
   # png_folder: path is either ONE folder with one PNG per channel (file name = marker
   # name) or a folder of such folders (each subfolder = one image/sample).

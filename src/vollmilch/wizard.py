@@ -361,7 +361,8 @@ def guess_image(cwd: Path) -> str:
     d = cwd / "data"
     if not d.is_dir():
         return ""
-    imgs = [f for f in sorted(d.iterdir()) if f.is_file() and f.name.lower().endswith(IMAGE_EXT)]
+    imgs = [f for f in sorted(d.iterdir()) if (f.is_file() and f.name.lower().endswith(IMAGE_EXT))
+            or (f.is_dir() and f.name.lower().endswith(".zarr"))]
     if len(imgs) == 1:
         return str(imgs[0].relative_to(cwd))
     return "data"
@@ -381,7 +382,9 @@ def guess_region_template(image: str, dirs: list[Path], default_dir: Path) -> st
 
 
 def detect_type(p: Path) -> str:
-    """qptiff | ome_tiff | png_folder for a file or folder; ValueError if nothing usable."""
+    """qptiff | ome_tiff | ome_zarr | png_folder for a file or folder; ValueError if nothing usable."""
+    from .sources import _zarr_kind
+
     n = p.name.lower()
     if p.is_file():
         if n.endswith(".qptiff"):
@@ -393,6 +396,8 @@ def detect_type(p: Path) -> str:
         raise ValueError(f"{p}: not a .qptiff, .ome.tif or folder of channel images")
     if not p.is_dir():
         raise ValueError(f"{p} does not exist")
+    if n.endswith(".zarr") or _zarr_kind(p):
+        return "ome_zarr"
     files = [f for f in p.iterdir() if f.is_file() and not f.name.startswith(".")]
     names = [f.name.lower() for f in files]
     if any(x.endswith(".qptiff") for x in names):
@@ -410,10 +415,12 @@ def detect_type(p: Path) -> str:
             multi = len(s.shape) > 2 and min(s.shape[:-2] or (1,)) > 1
         return "ome_tiff" if multi else "png_folder"
     subs = [d for d in p.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    if any(d.name.lower().endswith(".zarr") or _zarr_kind(d) for d in subs):
+        return "ome_zarr"
     for d in subs:
         if any(f.suffix.lower() in (".png", ".tif", ".tiff") for f in d.iterdir() if f.is_file()):
             return "png_folder"
-    raise ValueError(f"{p}: no .qptiff, .ome.tif or channel images (PNG/TIFF) found")
+    raise ValueError(f"{p}: no .qptiff, .ome.tif, .ome.zarr or channel images (PNG/TIFF) found")
 
 
 def _open(kind, path, px=None, out="vollmilch_out"):
@@ -619,7 +626,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     # write
     txt = template_text()
     txt = set_value(txt, "project", re.sub(r"\W+", "_", base.name).strip("_") or "my_project")
-    txt = set_value(txt, "source.type", k, "# qptiff | png_folder | ome_tiff (detected)")
+    txt = set_value(txt, "source.type", k, "# qptiff | png_folder | ome_tiff | ome_zarr (detected)")
     txt = set_value(txt, "source.path", ans["path"], "")
     if "pixel_size_um" in ans:
         txt = set_value(txt, "source.pixel_size_um", ans["pixel_size_um"], "# overrides file metadata")

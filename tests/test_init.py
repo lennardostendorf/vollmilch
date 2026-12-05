@@ -19,6 +19,7 @@ from vollmilch.wizard import (PlainPrompter, ScriptedPrompter, TerminalPrompter,
 @pytest.mark.parametrize("args, expect", [
     ([], {"type": "qptiff", "px": None, "regions": "geojson", "comps": ["nucleus", "cell"]}),
     (["--type", "ome_tiff"], {"type": "ome_tiff", "px": None, "regions": "geojson", "comps": ["nucleus", "cell"]}),
+    (["--type", "ome_zarr"], {"type": "ome_zarr", "px": None, "regions": "geojson", "comps": ["nucleus", "cell"]}),
     (["--type", "png_folder"], {"type": "png_folder", "px": 0.5, "regions": "none", "comps": ["nucleus", "cell"]}),
 ])
 def test_init_mute(tmp_path, args, expect):

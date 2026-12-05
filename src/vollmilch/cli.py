@@ -75,6 +75,10 @@ def write_template(a, out: Path):
         txt = _sub(txt, "type: qptiff ", "type: ome_tiff")
         txt = _sub(txt, SRC_PATH_LINE,
                    "path: data/image.ome.tif      # <- your image, or a folder of .ome.tif files")
+    elif kind == "ome_zarr":
+        txt = _sub(txt, "type: qptiff ", "type: ome_zarr")
+        txt = _sub(txt, SRC_PATH_LINE,
+                   "path: data/image.ome.zarr     # <- your image (OME-NGFF 0.4/0.5, bioformats2raw), or a folder of .zarr images")
     out.write_text(txt, encoding="utf-8")
     print(f"wrote {out}: set the image (source.path), the nuclear channel and the regions in it, then run: "
           f"vollmilch inspect {out}")
@@ -245,7 +249,7 @@ def main(argv=None):
     s.add_argument("-o", "--output", default="config.yaml")
     s.add_argument("--mute", action="store_true",
                    help="no questions: write the commented template to edit by hand")
-    s.add_argument("--type", choices=["qptiff", "png_folder", "ome_tiff"],
+    s.add_argument("--type", choices=["qptiff", "png_folder", "ome_tiff", "ome_zarr"],
                    help="image source (default: detected from the image; with --mute qptiff)")
     s.add_argument("--force", action="store_true")
 
