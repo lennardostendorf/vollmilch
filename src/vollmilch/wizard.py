@@ -419,7 +419,7 @@ def _rel(p: Path, base: Path) -> str:
 
 
 # ---------------------------------------------------------------------------- the flow
-def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None = None) -> dict:
+def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> dict:
     """Ask the questions, write `out`, return the answers (for tests and the summary)."""
     from .config import load_config, template_text
 
@@ -440,7 +440,7 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
             k = kind or detect_type(path)
             px = None
             try:
-                src = _open(k, path)  # a pixel size in the file wins; --melc only changes the default asked for
+                src = _open(k, path)  # a pixel size in the file wins
             except ValueError as e:
                 if "pixel size" not in str(e) and "pixel_size_um" not in str(e):
                     raise
@@ -452,7 +452,7 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
     ans["type"], ans["path"] = k, _rel(path, base)
     if px == "ask":
         while True:
-            v = ui.text("Pixel size in µm (not in the image metadata)", "0.325" if melc else None)
+            v = ui.text("Pixel size in µm (not in the image metadata; e.g. 0.325 for MELC)", None)
             try:
                 px = float(v)
                 if px > 0:
@@ -527,10 +527,10 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
     if ans["mode"] != "nuclei":
         copts = [["nucleus", "cell"], ["cell"], ["nucleus"], ["nucleus", "cell", "cytoplasm"]]
         cdesc = ["nuclear markers per nucleus, surface/cytoplasmic markers per cell",
-                 "whole cell only (MELC preset): smaller tables",
+                 "whole cell only (e.g. MELC): smaller tables",
                  "nucleus only, e.g. for nuclear markers and FISH",
                  "also the cytoplasm (cell minus nucleus)"]
-        ci = ui.choice("Measure markers in", [" + ".join(c) for c in copts], 1 if melc else 0, cdesc)
+        ci = ui.choice("Measure markers in", [" + ".join(c) for c in copts], 0, cdesc)
         ans["compartments"] = copts[ci]
 
     # 5. channels to leave out
@@ -597,8 +597,6 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
 
     # write
     txt = template_text()
-    if melc:
-        txt = txt.replace("# vollmilch configuration\n", "# vollmilch configuration (MELC preset: vollmilch init --melc)\n", 1)
     txt = set_value(txt, "project", re.sub(r"\W+", "_", base.name).strip("_") or "my_project")
     txt = set_value(txt, "source.type", k, "# qptiff | png_folder | ome_tiff (detected)")
     txt = set_value(txt, "source.path", ans["path"], "")
