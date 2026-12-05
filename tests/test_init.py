@@ -75,8 +75,7 @@ def test_detect_type(tmp_path):
     assert detect_type(tmp_path / "png" / "fov1") == "png_folder"
     (tmp_path / "a.qptiff").write_bytes(b"")
     assert detect_type(tmp_path / "a.qptiff") == "qptiff"
-    with pytest.raises(ValueError, match="qptiff"):
-        detect_type(tmp_path)
+    assert detect_type(tmp_path) == "qptiff"  # a folder of qptiffs: one image per file
     with pytest.raises(ValueError, match="single PNG"):
         detect_type(next((tmp_path / "png" / "fov1").glob("*.png")))
 

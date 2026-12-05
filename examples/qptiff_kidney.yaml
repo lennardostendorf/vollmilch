@@ -4,7 +4,7 @@ output: vollmilch_out
 
 source:
   type: qptiff
-  path: /data/codex/slide1.qptiff
+  path: /data/codex/slide1.qptiff            # or a folder of .qptiff files (then {image} in regions.path)
 
 regions:
   type: geojson

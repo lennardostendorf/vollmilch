@@ -76,7 +76,7 @@ def centers_in(mask, n, mind, rng):
     return np.array(out)
 
 
-def make_qptiff(out: Path, seed=0):
+def make_qptiff(out: Path, seed=0, geojson_name="outlines.geojson"):
     rng = np.random.default_rng(seed)
     H, W = 1500, 2600
     yy, xx = np.mgrid[:H, :W]
@@ -108,7 +108,7 @@ def make_qptiff(out: Path, seed=0):
         for c in CHANNELS:
             tw.write(imgs[c][::2, ::2], tile=(512, 512), description=f"<PerkinElmer-QPI-ImageDescription><ImageType>ReducedResolution</ImageType><Name>{c}</Name></PerkinElmer-QPI-ImageDescription>",
                      software="PerkinElmer-QPI", metadata=None, compression="zlib")
-    (out.parent / "outlines.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
+    (out.parent / geojson_name).write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
     (out.parent / "samples.csv").write_text("sample,batch,condition\nBiopsy_A,run1,control\nBiopsy_B,run2,disease\n")
 
 

@@ -9,7 +9,7 @@ output: vollmilch_out            # all results go here
 # ---------------------------------------------------------------- image source
 source:
   type: qptiff                  # qptiff | png_folder | ome_tiff
-  path: data/slide.qptiff       # <- your image
+  path: data/slide.qptiff       # <- your image; qptiff/ome_tiff: also a folder of them (one image each)
   # png_folder: path is either ONE folder with one PNG per channel (file name = marker
   # name) or a folder of such folders (each subfolder = one image/sample).
   # pixel_size_um: 0.5          # required for png_folder; overrides file metadata otherwise
@@ -22,6 +22,8 @@ regions:
   type: geojson                 # geojson | label_image | none
   path: data/outlines.geojson   # QuPath: select annotations > File > Export objects as GeoJSON
   # For several images, use {image} in the path, e.g. masks/{image}.geojson or masks/{image}_mask.png
+  # geojson: also a folder (masks/{image}/) or pattern (masks/{image}_*.geojson) = several files per image.
+  # Annotations with the same name are merged (one sample per TMA core); detections/cells are ignored.
   name_property: name           # annotation name; falls back to classification, then region_<n>
   # include: [B1, B2]           # only these region names
   # Regions without a file (png_folder images without a mask) are analysed as a whole.

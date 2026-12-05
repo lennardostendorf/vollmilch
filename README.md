@@ -72,16 +72,19 @@ python tests/make_synthetic.py data && vollmilch run examples/demo_synthetic.yam
 
 | `source.type` | what | channel names | pixel size |
 |---|---|---|---|
-| `qptiff` | Akoya / PerkinElmer `.qptiff` | `<Biomarker>` / `<Name>` of each page | TIFF resolution tags |
+| `qptiff` | Akoya / PerkinElmer `.qptiff`, or a folder of them (one image each) | `<Biomarker>` / `<Name>` of each page | TIFF resolution tags |
 | `png_folder` | one image per channel (`.png`, also `.tif`); one folder = one image, or a folder of such folders | file name (`channel_name_regex` strips prefixes like `01_`) | **`pixel_size_um` required** |
 | `ome_tiff` | one `.ome.tif` or a folder of them | OME `Channel Name` | OME `PhysicalSizeX` |
 
 Large files are read lazily, one channel and one region at a time.
 
+With several `qptiff`/`ome_tiff` files, channels are matched by name (they may come in a different order; channels missing from some files are left out with a warning). All images share one pixel size: files that differ by more than 1% are refused, unless `pixel_size_um` is set, which then applies to all of them.
+
 For PNG sources, vollmilch writes `vollmilch_out/images/<image>.ome.tif` (all channels, named, with pixel size). Open that in QuPath so the exported cells line up.
 
 **Regions** (each region becomes a sample):
-- `geojson`: QuPath annotations (select them, *File ▸ Export objects as GeoJSON*). The sample name is the annotation name, falling back to its class. With several images, put `{image}` in the path.
+- `geojson`: QuPath annotations (select them, *File ▸ Export objects as GeoJSON*). The sample name is the annotation name, falling back to its class. With several images, put `{image}` in the path. Tissue microarrays: dearrayed TMA cores or one annotation per core give one sample per core; annotations with the same name are merged into one sample (a core in two pieces), cores marked missing are skipped, and so are detections and cells in the file. Overlapping regions of one image are reported by `vollmilch inspect`, because their cells would be counted twice.
+  `path` can also name several files per image: a folder (`data/{image}/`: every `.geojson` in it) or a pattern (`data/{image}_*.geojson`). An unnamed annotation that is alone in its file is then named after the file; a name used in several files of one image gets the file name as a prefix.
 - `label_image`: a mask image of the same size; every non-zero label is a region.
 - `none`: whole images.
 

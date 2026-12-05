@@ -20,6 +20,7 @@ The prompts work in any terminal: arrow keys + space where the terminal allows r
 prompter."""
 from __future__ import annotations
 
+import glob
 import os
 import re
 import shutil
@@ -366,6 +367,19 @@ def guess_image(cwd: Path) -> str:
     return "data"
 
 
+def guess_region_template(image: str, dirs: list[Path], default_dir: Path) -> str:
+    """GeoJSON path template (with {image}) matching the files that exist for `image`:
+    <dir>/<image>.geojson, a folder <dir>/<image>/ of GeoJSONs, or <dir>/<image>_*.geojson."""
+    for d in dirs:
+        if (d / f"{image}.geojson").is_file():
+            return str(d / "{image}.geojson")
+        if (d / image).is_dir() and any((d / image).glob("*.geojson")):
+            return str(d / "{image}" / "*.geojson")
+        if any(d.glob(f"{glob.escape(image)}_*.geojson")):
+            return str(d / "{image}_*.geojson")
+    return str(default_dir / "{image}.geojson")
+
+
 def detect_type(p: Path) -> str:
     """qptiff | ome_tiff | png_folder for a file or folder; ValueError if nothing usable."""
     n = p.name.lower()
@@ -382,7 +396,7 @@ def detect_type(p: Path) -> str:
     files = [f for f in p.iterdir() if f.is_file() and not f.name.startswith(".")]
     names = [f.name.lower() for f in files]
     if any(x.endswith(".qptiff") for x in names):
-        raise ValueError(f"{p} holds .qptiff files: give one of them (one slide per config)")
+        return "qptiff"  # every .qptiff in the folder is one image
     if any(x.endswith((".ome.tif", ".ome.tiff")) for x in names):
         return "ome_tiff"
     if any(x.endswith(".png") for x in names):
@@ -474,7 +488,7 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
 
     # 3. regions
     found = sorted({f for d in {path if path.is_dir() else path.parent, cwd / "data"} if d.is_dir()
-                    for f in d.glob("*.geojson")})
+                    for pat in (["*.geojson"] if len(ims) == 1 else ["*.geojson", "*/*.geojson"]) for f in d.glob(pat)})
     opts = ["whole images", "QuPath GeoJSON", "label mask image"]
     desc = ["analyse every image as a whole (one sample per image)",
             "annotations exported from QuPath; one sample per annotation" + (f" ({len(found)} file(s) found)" if found else ""),
@@ -483,29 +497,36 @@ def run_wizard(out: Path, ui: Prompter, melc=False, kind=None, cwd: Path | None 
     ans["regions"] = ["none", "geojson", "label_image"][r]
     if r == 1:
         if len(ims) > 1:
-            d = _rel(found[0].parent if found else (cwd / "data"), base)
-            g = ui.text("GeoJSON per image: path with {image} for the image name", f"{d}/{{image}}.geojson", path=True)
+            dirs = [d for d in dict.fromkeys([path if path.is_dir() else path.parent, cwd / "data"]) if d.is_dir()]
+            g = ui.text("GeoJSON per image: path with {image} for the image name; a folder or a pattern "
+                        "such as data/{image}_*.geojson reads several files per image",
+                        _rel(Path(guess_region_template(ims[0].name, dirs, cwd / "data")), cwd), path=True)
         elif len(found) > 1:
             g = str(found[ui.choice("GeoJSON file", [_rel(f, cwd) for f in found], 0)])
         else:
             g = ui.text("GeoJSON file (QuPath: File > Export objects as GeoJSON)", _rel(found[0], cwd) if found else None, path=True)
         gp = Path(os.path.expanduser(g))
         gp = gp if gp.is_absolute() else cwd / gp
-        ans["regions_path"] = _rel(gp, base) if "{image}" not in g else g
-        if gp.is_file():
-            from .regions import read_geojson_regions
+        ans["regions_path"] = _rel(gp, base)
+        from .regions import _geojson_items, _region_files
 
+        files = _region_files(str(gp), ims[0].name)
+        if files:
             try:
-                names = [n for n, _ in read_geojson_regions(str(gp))]
-                ui.say(f"  {len(names)} region(s): {', '.join(names[:12])}{' ...' if len(names) > 12 else ''}")
+                names = [n for n, _ in _geojson_items(files, "name", ims[0].name)]
+                where = f" in image {ims[0].name}" if len(ims) > 1 else ""
+                ui.say(f"  {len(names)} region(s){where}: {', '.join(names[:12])}{' ...' if len(names) > 12 else ''}")
             except ValueError as e:
                 ui.say(f"  note: {e}")
-        elif "{image}" not in g:
+        elif len(ims) > 1:
+            ui.say(f"  note: no GeoJSON for image {ims[0].name} ({str(gp).replace('{image}', ims[0].name)}); "
+                   "images without one are analysed as a whole")
+        else:
             ui.say(f"  note: {gp} does not exist yet; export it from QuPath before `vollmilch segment`")
     elif r == 2:
         g = ui.text("Mask image (use {image} for several images)", None, path=True)
         gp = Path(os.path.expanduser(g))
-        ans["regions_path"] = g if "{image}" in g else _rel(gp if gp.is_absolute() else cwd / gp, base)
+        ans["regions_path"] = _rel(gp if gp.is_absolute() else cwd / gp, base)
 
     # 4. segmentation
     modes = ["nuclei", "expand", "cells"]
