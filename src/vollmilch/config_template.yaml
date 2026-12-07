@@ -99,7 +99,7 @@ embedding:
   batch_key: sample             # Harmony batch column (sample or a samples_table column); null = no Harmony
   n_pcs: 20
   n_neighbors: 15
-  leiden_resolution: 1.0
+  leiden_resolution: 1.0         # or a list, e.g. [0.5, 1.0, 2.0]: one leiden_<res> column each
   max_cells: 200000             # UMAP on a random subset; Leiden labels transferred to all cells
   seed: 0
 

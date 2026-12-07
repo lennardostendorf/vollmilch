@@ -27,6 +27,8 @@ dependencies = [
 [project.optional-dependencies]
 segment = ["cellpose>=4.0"]
 embed = ["scanpy>=1.10", "anndata>=0.10", "harmonypy>=0.0.10", "leidenalg", "igraph", "scikit-learn"]
+# SpatialData export (vollmilch to_spatialdata); a large stack (dask, geopandas, datashader, ...), so not in "all"
+spatial = ["spatialdata>=0.9; python_version >= '3.12'", "anndata>=0.10"]
 all = ["cellpose>=4.0", "scanpy>=1.10", "anndata>=0.10", "harmonypy>=0.0.10", "leidenalg", "igraph", "scikit-learn"]
 test = ["pytest"]
 

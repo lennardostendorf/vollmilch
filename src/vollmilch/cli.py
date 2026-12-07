@@ -179,7 +179,15 @@ def cmd_embed(a):
         name = a.name or safe_name(a.population)
         log.info("population %s: %d cells", a.population, len(df))
     markers = a.markers.split(",") if a.markers else None
-    run_embedding(cfg, df, name=name, markers=markers, batch_key=None if a.no_harmony else "config")
+    res = None
+    if a.resolutions:
+        from .config import leiden_resolutions
+
+        try:
+            res = leiden_resolutions([r.strip() for r in a.resolutions.split(",") if r.strip()])
+        except ValueError as e:
+            sys.exit(f"--resolutions: {e}")
+    run_embedding(cfg, df, name=name, markers=markers, batch_key=None if a.no_harmony else "config", resolutions=res)
     if a.report:
         from .report import build_report
 
@@ -216,6 +224,20 @@ def cmd_to_seurat(a):
     setup_logging(cfg.out, a.verbose)
     print(to_seurat(cfg, out_dir=a.output, gates_path=a.gates, compartment=a.compartment, stat=a.stat,
                     assay=a.assay, samples=a.samples.split(",") if a.samples else None, rds=not a.no_rds))
+
+
+def cmd_to_spatialdata(a):
+    from .pipeline import setup_logging
+    from .spatial import to_spatialdata
+
+    cfg = _cfg(a.config, cofactors=True)
+    setup_logging(cfg.out, a.verbose)
+    try:
+        out = to_spatialdata(cfg, out_path=a.output, gates_path=a.gates, images=a.images, compartment=a.compartment,
+                             stat=a.stat, samples=a.samples.split(",") if a.samples else None, overwrite=a.overwrite)
+    except (ImportError, FileExistsError) as e:
+        sys.exit(str(e))
+    print(out)
 
 
 def cmd_run(a):
@@ -277,11 +299,13 @@ def main(argv=None):
     s.add_argument("--refit", action="store_true", help="train a new model instead of reusing <output>/pixels/model.npz")
     s.add_argument("-o", "--output", help="HTML path (default: <output>/pixels/pixels.html)")
 
-    s = add("embed", cmd_embed, "UMAP + Leiden (uncorrected and Harmony) on all cells or a gated population")
+    s = add("embed", cmd_embed, "UMAP + Leiden (uncorrected and Harmony, one or more resolutions) on all cells or a gated population")
     s.add_argument("--name", help="embedding name (default: all, or the population name)")
     s.add_argument("--gates", help="gates JSON saved from the viewer")
     s.add_argument("--population", help="embed only this population (needs --gates)")
     s.add_argument("--markers", help="comma-separated markers (default: embedding.markers)")
+    s.add_argument("--resolutions", help="Leiden resolutions, e.g. 0.5,1,2 (default: embedding.leiden_resolution); "
+                                         "one leiden_<res> column each")
     s.add_argument("--no-harmony", action="store_true")
     s.add_argument("--report", action="store_true", help="rebuild the report afterwards")
 
@@ -308,6 +332,18 @@ def main(argv=None):
     s.add_argument("--samples")
     s.add_argument("--no-rds", action="store_true", help="only write the files, do not run R")
     s.add_argument("-o", "--output", help="output folder (default: <output>/seurat)")
+
+    s = add("to_spatialdata", cmd_to_spatialdata, "scverse SpatialData store (.zarr): cell table, masks, region outlines, "
+            "and the images linked or copied (needs vollmilch[spatial])")
+    s.add_argument("--gates", help="gates JSON: adds population, population_path and gate_<name> to the cell table")
+    s.add_argument("--images", choices=["link", "crops", "full", "none"], default="link",
+                   help="link (default): no pixels copied, vollmilch.read_spatialdata() attaches the source images; "
+                        "crops: copy each sample's bounding box; full: copy whole images as pyramids; none")
+    s.add_argument("--compartment", help="default: embedding.compartment")
+    s.add_argument("--stat", help="default: embedding.stat (must be in features.stats)")
+    s.add_argument("--samples")
+    s.add_argument("--overwrite", action="store_true", help="replace an existing store")
+    s.add_argument("-o", "--output", help="store path (default: <output>/spatialdata.zarr)")
 
     s = add("run", cmd_run, "segment + embed + report")
     s.add_argument("--force", action="store_true")

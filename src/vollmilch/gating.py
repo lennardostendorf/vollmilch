@@ -12,7 +12,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .embed import cofactor, marker_names
+from .config import res_label
+from .embed import cofactor, leiden_columns, marker_names
 
 log = logging.getLogger("vollmilch")
 
@@ -36,8 +37,32 @@ def load_embeddings(cfg) -> dict[str, pd.DataFrame]:
     out = {}
     if d.exists():
         for p in sorted(d.glob("*.parquet")):
-            out[p.stem] = pd.read_parquet(p)
+            out[p.stem] = _upgrade_leiden(pd.read_parquet(p), p.with_suffix(".json"))
     return out
+
+
+def _upgrade_leiden(e: pd.DataFrame, meta_path) -> pd.DataFrame:
+    """Embeddings from vollmilch <= 0.1.0b6 have one resolution in `leiden` / `leiden_harmony`:
+    rename them to leiden_<res> / leiden_harmony_<res> (resolution from <name>.json, else 1.0)."""
+    if "leiden" not in e.columns and "leiden_harmony" not in e.columns:
+        return e
+    r = 1.0
+    try:
+        v = json.loads(Path(meta_path).read_text()).get("params", {}).get("leiden_resolution")
+        r = float(v[0] if isinstance(v, list) else v)
+    except (OSError, ValueError, TypeError, IndexError, AttributeError):
+        pass
+    return e.rename(columns={"leiden": f"leiden_{res_label(r)}", "leiden_harmony": f"leiden_harmony_{res_label(r)}"})
+
+
+def leiden_key(name: str, res: str, harmony: bool) -> str:
+    """Viewer category of a Leiden column: 'leiden 1.0 all', 'leiden harmony 1.0 all'."""
+    return f"leiden {'harmony ' if harmony else ''}{res} {name}"
+
+
+def _cluster_strings(lc: pd.Series) -> np.ndarray:
+    """Cluster numbers as strings; 'NA' for cells outside the embedding (a population embedding)."""
+    return np.where(lc.isna(), "NA", lc.fillna(-1).astype(int).astype(str))
 
 
 def viewer_features(df: pd.DataFrame, cfg, embeddings: dict | None = None):
@@ -84,8 +109,8 @@ def viewer_features(df: pd.DataFrame, cfg, embeddings: dict | None = None):
                 key = f"emb:{name}:umap{v}_{k}"
                 cols[key] = round_sig(e[f"umap{v}_{k}"].to_numpy(np.float64))
                 desc.append({"key": key, "label": f"UMAP {k} ({name}, {lab})", "group": "Embedding", "embedding": name, "variant": lab, "dim": k})
-            lc = e[f"leiden{v}"]
-            cats[f"leiden {name}{'' if not v else ' harmony'}"] = np.where(lc.isna(), "NA", lc.fillna(-1).astype(int).astype(str))
+        for col, r, harmony in leiden_columns(e):
+            cats[leiden_key(name, r, harmony)] = _cluster_strings(e[col])
     if markers and not any(d.get("marker") for d in desc):
         log.warning("no marker columns for report.stats %s in the cell table; if the samples were segmented with other "
                     "features.stats, run `vollmilch segment --reuse-segmentation`", rc.get("stats"))
