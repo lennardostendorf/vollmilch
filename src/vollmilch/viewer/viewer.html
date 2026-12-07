@@ -173,6 +173,7 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
 "use strict";
 const $ = id => document.getElementById(id);
 const M = JSON.parse($("manifest").textContent);
+const UNIT = M.segmentation_mode === "grid" ? "squares" : "cells";  // grid mode: squares instead of cells
 const N = M.n;
 const CAT_PAL = ["#1f77b4","#ff7f0e","#2ca02c","#d62728","#9467bd","#8c564b","#e377c2","#7f7f7f","#bcbd22","#17becf","#aec7e8","#ffbb78","#98df8a","#ff9896","#c5b0d5","#c49c94","#f7b6d2","#c7c7c7","#dbdb8d","#9edae5"];
 const POP_PAL = ["#e6194b","#3cb44b","#4363d8","#f58231","#911eb4","#42d4f4","#f032e6","#9a6324","#469990","#800000","#808000","#000075","#bfef45","#fabed4","#dcbeff","#ffd8b1"];
@@ -374,7 +375,7 @@ function render() {
   pctx.fillText(axisLabel(S.x, S.logx), MG.l + (W - MG.l - MG.r) / 2, H - 4);
   pctx.save(); pctx.translate(13, MG.t + (H - MG.t - MG.b) / 2); pctx.rotate(-Math.PI / 2); pctx.textBaseline = "middle"; pctx.fillText(axisLabel(S.y, S.logy), 0, 0); pctx.restore();
   pctx.textAlign = "right"; pctx.textBaseline = "top"; pctx.fillStyle = "#6b7385"; pctx.font = "11px system-ui,sans-serif";
-  pctx.fillText(`${shown.toLocaleString()} cells plotted`, W - MG.r - 4, MG.t + 4);
+  pctx.fillText(`${shown.toLocaleString()} ${UNIT} plotted`, W - MG.r - 4, MG.t + 4);
   pctx.restore();
   drawOverlay();
 }
@@ -600,7 +601,7 @@ function buildChannelUI() {
     lo.oninput = () => { c.min = +lo.value; renderGallery(); }; hi.oninput = () => { c.max = +hi.value; renderGallery(); };
     box.append(el);
   });
-  $("chans").insertAdjacentHTML("beforeend", `<div class="small" style="margin-top:6px">${M.thumbs.size} px ≈ ${fmt(M.thumbs.size_um)} µm; ${M.thumbs.n.toLocaleString()} cells with thumbnails</div>`);
+  $("chans").insertAdjacentHTML("beforeend", `<div class="small" style="margin-top:6px">${M.thumbs.size} px ≈ ${fmt(M.thumbs.size_um)} µm; ${M.thumbs.n.toLocaleString()} ${UNIT} with thumbnails</div>`);
 }
 
 // ------------------------------------------------------------------ populations panel, stats, heatmap
@@ -702,7 +703,8 @@ function fillFeatureSelect(sel) {
 }
 function setupUI() {
   $("title").textContent = M.title;
-  $("hmeta").textContent = `${M.n_total.toLocaleString()} cells · ${M.samples.length} sample${M.samples.length > 1 ? "s" : ""}${M.n < M.n_total ? ` · ${M.n.toLocaleString()} loaded` : ""} · ${M.segmentation_mode} segmentation`;
+  const segTxt = M.segmentation_mode === "grid" ? `grid of ${fmt(M.grid_um)} µm squares` : `${M.segmentation_mode} segmentation`;
+  $("hmeta").textContent = `${M.n_total.toLocaleString()} ${UNIT} · ${M.samples.length} sample${M.samples.length > 1 ? "s" : ""}${M.n < M.n_total ? ` · ${M.n.toLocaleString()} loaded` : ""} · ${segTxt}`;
   $("helpMeta").textContent = `vollmilch ${M.version} · report ${M.report_id} · built ${M.created}`;
   const L = cats.sample.levels; sampleOn = new Uint8Array(L.length).fill(1);
   $("samples").innerHTML = L.map((s, k) => { const m = M.samples.find(x => x.sample === s) || {}; return `<label class="chk" title="${esc(m.region || s)} in ${esc(m.image || "")}"><input type="checkbox" data-k="${k}" checked><span class="sw" style="background:${CAT_PAL[k % CAT_PAL.length]}"></span>${esc(s)} <span class="small">${(m.n_total || 0).toLocaleString()}</span></label>`; }).join("");

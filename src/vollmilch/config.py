@@ -122,6 +122,38 @@ def require_cofactors(cfg: Config) -> None:
             f"them. Or remove transform.cofactors to use transform.cofactor ({tr.get('cofactor', 5)}) for every marker.")
 
 
+def _check_grid(cfg: Config) -> None:
+    """segmentation.mode grid: validate the grid settings and reduce what needs nuclei (a config
+    from `vollmilch init` lists nucleus compartments and spots.assign: nucleus)."""
+    seg = cfg["segmentation"]
+    g = seg.get("grid_px")
+    if isinstance(g, bool) or not isinstance(g, int) or g < 2:
+        raise ValueError(f"segmentation.grid_px must be an integer >= 2 (is {g!r})")
+    for k in ("grid_min_region_fraction", "grid_min_tissue_fraction", "grid_tissue_threshold"):
+        v = seg.get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
+            raise ValueError(f"segmentation.{k} must be a number from 0 to 1 (is {v!r})")
+    sm = seg.get("grid_tissue_smooth_um")
+    if isinstance(sm, bool) or not isinstance(sm, (int, float)) or sm < 0:
+        raise ValueError(f"segmentation.grid_tissue_smooth_um must be a number >= 0 (is {sm!r})")
+    tc = seg.get("grid_tissue_channels")  # null: resolved by segmentation.tissue_channels
+    if isinstance(tc, str):
+        seg["grid_tissue_channels"] = [tc]
+    elif tc is not None and not tc:
+        raise ValueError("segmentation.grid_tissue_channels is empty (null = the default)")
+    for sec in ("features", "report"):
+        comps = list(cfg[sec]["compartments"])
+        if comps != ["cell"]:
+            if any(c != "cell" for c in comps):
+                log.info("segmentation.mode grid: squares have no nucleus; %s.compartments %s -> [cell]", sec, comps)
+            cfg[sec]["compartments"] = ["cell"]
+    cfg["embedding"]["compartment"] = "cell"
+    cfg["features"]["nuclear_texture"] = False
+    if cfg["spots"].get("channels") and cfg["spots"].get("assign") != "cell":
+        log.warning("segmentation.mode grid: spots are counted per square (spots.assign: cell)")
+    cfg["spots"]["assign"] = "cell"
+
+
 def load_config(path: str | Path) -> Config:
     path = Path(path).resolve()
     user = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -158,8 +190,10 @@ def load_config(path: str | Path) -> Config:
         raise ValueError("transform.cofactors must be a mapping {marker: cofactor} or a CSV file")
 
     seg = cfg["segmentation"]
-    if seg["mode"] not in ("nuclei", "expand", "cells"):
-        raise ValueError("segmentation.mode must be nuclei, expand or cells")
+    if seg["mode"] not in ("nuclei", "expand", "cells", "grid"):
+        raise ValueError("segmentation.mode must be nuclei, expand, cells or grid")
+    if seg["mode"] == "grid":
+        _check_grid(cfg)
     if seg["mode"] == "cells" and not seg["cyto_channels"]:
         raise ValueError("segmentation.mode=cells needs segmentation.cyto_channels")
     if seg["mode"] == "cells" and seg["backend"] != "cellpose":

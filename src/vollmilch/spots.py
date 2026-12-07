@@ -215,22 +215,25 @@ def mark_thumbnails(thumbs: dict, spots_yx: np.ndarray, centers: np.ndarray, rad
     """Set bit 4 of the thumbnail outline layer on a small ring around every spot."""
     if thumbs.get("outlines") is None or not len(spots_yx) or not len(centers):
         return
+    b = int(thumbs.get("bin", 1))  # grid squares: thumbnails binned by b
     half = int(thumbs["half"])
     s = 2 * half
+    H = half * b  # half side in image pixels
     ring = _disk(radius + 0.5)
     rim = ring[2] > radius - 0.5
     dy, dx = ring[0][rim], ring[1][rim]
     order = np.argsort(spots_yx[:, 0], kind="stable")
     sy = spots_yx[order]
     O = thumbs["outlines"]
+    m = 3 * b
     for i, (cy, cx) in enumerate(centers):
-        lo, hi = np.searchsorted(sy[:, 0], [cy - half - 3, cy + half + 3])
+        lo, hi = np.searchsorted(sy[:, 0], [cy - H - m, cy + H + m])
         c = sy[lo:hi]
-        c = c[(c[:, 1] >= cx - half - 3) & (c[:, 1] < cx + half + 3)]
+        c = c[(c[:, 1] >= cx - H - m) & (c[:, 1] < cx + H + m)]
         if not len(c):
             continue
-        yy = (c[:, :1] - (cy - half) + dy[None, :]).ravel()
-        xx = (c[:, 1:] - (cx - half) + dx[None, :]).ravel()
+        yy = ((c[:, :1] - (cy - H)) // b + dy[None, :]).ravel()
+        xx = ((c[:, 1:] - (cx - H)) // b + dx[None, :]).ravel()
         ok = (yy >= 0) & (yy < s) & (xx >= 0) & (xx < s)
         O[i, yy[ok], xx[ok]] |= 4
 

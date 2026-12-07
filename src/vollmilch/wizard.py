@@ -5,8 +5,8 @@ The questions (everything not asked keeps the commented default in config.yaml):
   1. image file or folder        -> source.type (detected), source.path, pixel size if missing
   2. nuclear channel             -> segmentation.nuclear_channel (also left out of the embedding)
   3. regions                     -> regions.type / regions.path (GeoJSON files found are offered)
-  4. segmentation mode           -> segmentation.mode (+ cyto_channels for mode cells)
-     marker compartments         -> features.compartments, report.compartments (not in mode nuclei)
+  4. segmentation mode           -> segmentation.mode (+ cyto_channels for mode cells, grid_px for mode grid)
+     marker compartments         -> features.compartments, report.compartments (not in modes nuclei, grid)
   5. channels to leave out       -> features.exclude (Blank/Empty/autofluorescence pre-ticked)
   6. spot channels               -> spots.channels
   7. thumbnail channels          -> thumbnails.channels
@@ -487,6 +487,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     ui.say(f"  {k}: {len(ims)} image{'s' if len(ims) != 1 else ''} ({ims[0].width} x {ims[0].height} px"
            f"{', ...' if len(ims) > 1 else ''}), {len(chans)} channels, "
            f"{ans.get('pixel_size_um', src.pixel_size_um):.4g} µm/px")
+    px_um = float(ans.get("pixel_size_um", src.pixel_size_um))
     src.close()
 
     # 2. nuclear channel
@@ -536,11 +537,18 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
         ans["regions_path"] = _rel(gp if gp.is_absolute() else cwd / gp, base)
 
     # 4. segmentation
-    modes = ["nuclei", "expand", "cells"]
+    modes = ["nuclei", "expand", "cells", "grid"]
     mdesc = ["nuclei only (cell = nucleus): nuclear markers, FISH spots",
              "nuclei + a 3 µm ring, like QuPath's cell expansion",
-             "nuclei and whole cells from membrane markers (Cellpose-SAM)"]
+             "nuclei and whole cells from membrane markers (Cellpose-SAM)",
+             "no cells: squares of n pixels, clustered into tissue niches (like CORAL); no Cellpose needed"]
     ans["mode"] = modes[ui.choice("Segmentation", modes, 1, mdesc)]
+    if ans["mode"] == "grid":
+        sizes = [32, 64, 128, 256]
+        gi = ui.choice("Square size", [f"{s} px" for s in sizes], 1,
+                       [f"{s * px_um:.3g} µm" + (" (about one or two cells)" if s * px_um < 15 else
+                                                  " (a few cells)" if s * px_um < 50 else " (a neighbourhood)") for s in sizes])
+        ans["grid_px"] = sizes[gi]
     others = [c for c in chans if c != ans["nuclear_channel"]]
     if ans["mode"] == "cells":
         pre = [i for i, c in enumerate(others) if MEMBRANE_RX.search(c)]
@@ -552,7 +560,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
         ans["cyto_channels"] = [others[i] for i in sel]
 
     # 4b. where markers are measured (nuclei mode: the nucleus is the cell)
-    if ans["mode"] != "nuclei":
+    if ans["mode"] not in ("nuclei", "grid"):
         copts = [["nucleus", "cell"], ["cell"], ["nucleus"], ["nucleus", "cell", "cytoplasm"]]
         cdesc = ["nuclear markers per nucleus, surface/cytoplasmic markers per cell",
                  "whole cell only (e.g. MELC): smaller tables",
@@ -646,6 +654,8 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     if "samples_table" in ans:
         txt = set_value(txt, "samples_table", ans["samples_table"])
     txt = set_value(txt, "segmentation.mode", ans["mode"])
+    if "grid_px" in ans:
+        txt = set_value(txt, "segmentation.grid_px", ans["grid_px"])
     txt = set_value(txt, "segmentation.nuclear_channel", ans["nuclear_channel"])
     if ans.get("cyto_channels"):
         txt = set_value(txt, "segmentation.cyto_channels", ans["cyto_channels"])
@@ -671,7 +681,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     s, sg = cfg["source"], cfg["segmentation"]
     got = {"type": s["type"], "nuclear_channel": sg["nuclear_channel"], "mode": sg["mode"],
            "exclude": cfg["features"]["exclude"], "spots": cfg["spots"]["channels"], "thumbnails": cfg["thumbnails"]["channels"],
-           "regions": cfg["regions"]["type"], "compartments": cfg["features"]["compartments"],
+           "regions": cfg["regions"]["type"], "compartments": cfg["features"]["compartments"], "grid_px": sg["grid_px"],
            "cofactor": cfg["transform"]["cofactor"], "background_subtracted": cfg["transform"]["background_subtracted"],
            "batch_key": cfg["embedding"]["batch_key"] or "none",
            "cofactors_file": Path(cfg["transform"].get("_cofactors_file") or "").name}

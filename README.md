@@ -40,7 +40,7 @@ my_project/
 1. the image file or folder (Tab completes paths; the type is detected, the pixel size read from the file or asked for),
 2. the nuclear channel, picked from the channels it just read,
 3. the regions: whole images, a QuPath GeoJSON (files found next to the images are offered) or a label mask,
-4. the segmentation mode (`nuclei`, `expand`, `cells`; for `cells` the membrane channels) and where markers are measured (nucleus + cell, cell, nucleus, or also the cytoplasm),
+4. the segmentation mode (`nuclei`, `expand`, `cells`, or `grid` for squares instead of cells; for `cells` the membrane channels, for `grid` the square size) and where markers are measured (nucleus + cell, cell, nucleus, or also the cytoplasm),
 5. channels to leave out (Blank, Empty, autofluorescence are pre-ticked), spot channels, and thumbnail channels,
 6. the asinh cofactor: one value for all markers (a value suggested from the image's pixels is offered, with typical values for other data), or per-marker values from `vollmilch cofactors` (see Cofactors),
 7. with a `samples.csv` next to the images that has columns besides `sample`: the Harmony batch column (or none).
@@ -61,7 +61,7 @@ vollmilch report config.yaml                    # -> vollmilch_out/report.html
 vollmilch export config.yaml report_gates.json  # -> vollmilch_out/export/report_gates/
 ```
 
-`vollmilch run config.yaml` does segment + embed + report in one go. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spatialdata config.yaml` to SpatialData, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below).
+`vollmilch run config.yaml` does segment + embed + report in one go. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spatialdata config.yaml` to SpatialData, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below). `segmentation.mode: grid` analyses squares of tissue instead of cells (see Segmentation).
 
 To try it without your own data, on a synthetic slide with two biopsies (the report ends up in `demo_out/report.html`):
 
@@ -102,8 +102,29 @@ Cells are kept if their centroid lies inside the region. Pixels outside the regi
 | `nuclei` | Cellpose-SAM on the nuclear channel | nucleus |
 | `expand` | nuclei + a ring of `expand_um` (like QuPath cell expansion) | nucleus, cell, cytoplasm |
 | `cells` | nuclei **and** whole cells (Cellpose-SAM on `cyto_channels` + nuclear channel), matched by overlap. Unmatched nuclei become expanded cells (`keep_unmatched_nuclei`). | nucleus, cell, cytoplasm |
+| `grid` | squares of `grid_px` pixels instead of cells; no Cellpose (see below) | cell (= the square) |
 
 Regions are normalised once (percentiles over the whole region) and segmented in `tile_px` windows with `overlap_px` overlap. Each object comes from the window whose core contains its centroid, so no object is cut at a seam. `overlap_px` must be larger than the biggest cell diameter in pixels. Check `vollmilch_out/qc/<sample>_segmentation.png` (nuclei cyan, cells magenta).
+
+### Squares instead of cells (`mode: grid`)
+
+When cells are hard to segment (dense or poorly stained tissue), or the question is about tissue regions and niches rather than cell types, `mode: grid` cuts the tissue into squares of `grid_px` pixels, like the grid patches of [CORAL](https://github.com/mahmoodlab/CORAL). Each square is one object, so everything after segmentation works as for cells: features, embedding, Leiden, gating, export, Seurat and SpatialData. Leiden clusters are then tissue niches, mixtures of the cells in a square, rather than cell types.
+
+```yaml
+segmentation:
+  mode: grid
+  grid_px: 64                     # 64 px = 20.8 µm at 0.325 µm/px; about 20 µm squares hold a few cells
+```
+
+- The squares are aligned to the image's pixel (0, 0), not to each region, so squares of neighbouring regions and TMA cores line up with each other and with a QuPath tile grid. Squares are clipped to the region outline; a square is kept if at least `grid_min_region_fraction` (default 0.5) of it lies inside the region.
+- **Tissue filter.** A square must also be at least `grid_min_tissue_fraction` (default 0.25; 0 keeps every square) tissue. A pixel is stained if it is above its channel's Otsu threshold, or above 0 when `transform.background_subtracted` is true; tissue is where at least `grid_tissue_threshold` (0.1) of the pixels within about `grid_tissue_smooth_um` (5 µm) are stained in any of `grid_tissue_channels`. By default these are the nuclear channel, plus every feature channel for background-subtracted images (in MELC lung, DAPI alone misses thin alveolar walls). Because the rule counts stained pixels rather than averaging intensity, tissue that fills the whole region is not split into bright and dim parts. Check `vollmilch_out/qc/<sample>_grid.png`: tissue green, kept squares outlined, dropped parts dimmed.
+- Markers are measured over each square's pixels inside the region (`<marker>:cell:<stat>`); nucleus and cytoplasm compartments, shape features and the nuclear texture are dropped. Each square gets `grid_row` and `grid_col` (in the image's grid), `cell:area_um2` (inside the region), `cell:region_fraction` and `cell:tissue_fraction`. In the viewer, these columns form the *Square* group, so you can gate on `tissue_fraction`.
+- Spots are counted per square (`spots.assign` is set to `cell`).
+- Thumbnails show the square with a margin. When that is wider than 80 px, they are binned down (e.g. 2 × 2 for 128 px squares), so the report stays small.
+- `vollmilch export` writes the squares as QuPath *tile* objects with exact square outlines.
+- Cellpose is not needed, nor is the `segment` extra. On a 2,000 × 2,000 px, 33-channel MELC field, `vollmilch run` took 7 s for 858 squares of 64 px.
+
+`vollmilch pixels` (below) is the per-pixel counterpart: it clusters single pixels rather than squares.
 
 ## Features (`samples/<sample>/cells.parquet`)
 
@@ -112,6 +133,7 @@ Regions are normalised once (percentiles over the whole region) and segmented in
 - `cell:*`: the same shape features, plus nucleus/cell area ratio
 - `x_px, y_px` (image pixels) and `x_um, y_um`
 - `spots:<channel>:*` with spot detection (below)
+- `mode: grid`: `grid_row`, `grid_col`, `cell:area_um2`, `cell:region_fraction`, `cell:tissue_fraction` instead of the shape features
 
 Tables are Parquet (`arrow::read_parquet()` in R). The viewer and the embedding use `asinh(value / cofactor)`, with per-marker cofactors in `transform.cofactors`.
 
@@ -181,24 +203,11 @@ Each sample is capped at `report.max_cells_per_sample` cells (random subset, cel
 ## Back to QuPath
 
 `vollmilch export config.yaml gates.json` writes, per gates file:
-- `<image>_cells.geojson`: one QuPath *cell* per object (cell outline + `nucleusGeometry`; *detections* in nuclei mode). Each has its name (= `cell_id`), a classification (deepest population, in the gate colour), raw marker measurements and `Gate: <name>` 0/1 columns. Drag it onto the image in QuPath (or *File ▸ Import objects*). Options: `--only <population>`, `--measurements none|markers|all`, `--full-path` (class `Parent: Child`, i.e. QuPath derived classes).
+- `<image>_cells.geojson`: one QuPath *cell* per object (cell outline + `nucleusGeometry`; *detections* in nuclei mode, *tiles* in grid mode). Each has its name (= `cell_id`), a classification (deepest population, in the gate colour), raw marker measurements and `Gate: <name>` 0/1 columns. Drag it onto the image in QuPath (or *File ▸ Import objects*). Options: `--only <population>`, `--measurements none|markers|all`, `--full-path` (class `Parent: Child`, i.e. QuPath derived classes).
 - `classes.csv` (cell_id, population, path, x/y px, gate flags) and `population_counts.csv` (per sample: count, parent count, % parent, % total).
 - with `--spots`: `<image>_spots.geojson`, every detected spot as a small detection (class `<channel> spot`) with its measurements. Spot features of the cells are part of the marker measurements.
 
 Population assignment in the export uses the same arithmetic as the viewer. On the test data both agree cell by cell. To re-classify cells already in QuPath after changing gates, run `qupath/import_classes.groovy` with the new `classes.csv`.
-
-## To Seurat
-
-```bash
-vollmilch to_seurat config.yaml --gates gates.json   # -> vollmilch_out/seurat/seurat.rds
-```
-
-writes a [Seurat](https://satijalab.org/seurat/) object if R with Seurat (v5) is installed, otherwise the files to build one (`Rscript make_seurat.R` in that folder, or `Read10X()` by hand):
-- assay `Protein` (`--assay`): `counts` = raw per-cell intensities, `data` = `asinh(intensity / cofactor)` with vollmilch's cofactors. Values: `embedding.compartment` and `embedding.stat`, or `--compartment` / `--stat`.
-- metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_<res>_<embedding>`, `leiden_harmony_<res>_<embedding>`), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
-- reductions: every UMAP (`umap_all`, `umap_all_harmony`, …; cells outside a subsampled embedding are `NA`) and `spatial` (x and −y in µm, so `DimPlot(obj, reduction = "spatial")` shows the tissue as in the image).
-
-The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes.tsv.gz`), plus `asinh.mtx.gz`, `metadata.csv.gz` and `reduction_*.csv.gz`. Zeros are not stored, so background-subtracted data stays small.
 
 ## Pixel clusters
 
@@ -220,6 +229,19 @@ The viewer shows the cluster map of each sample (tick to show, click to highligh
 
 The model is saved (`model.npz`) and reused, so samples added later get the same clusters; `--refit` trains a new one. Rare cell types may need a higher `pixels.resolution` to get a cluster of their own. On a 2,000 × 2,000 px, 33-channel MELC field, training took 14 s and labelling 6 s on a laptop CPU. For whole slides, `pixels.bin: 2` or `4` labels blocks of 2 × 2 or 4 × 4 pixels. torch is used on a GPU (CUDA or Apple MPS) when installed.
 
+## To Seurat
+
+```bash
+vollmilch to_seurat config.yaml --gates gates.json   # -> vollmilch_out/seurat/seurat.rds
+```
+
+writes a [Seurat](https://satijalab.org/seurat/) object if R with Seurat (v5) is installed, otherwise the files to build one (`Rscript make_seurat.R` in that folder, or `Read10X()` by hand):
+- assay `Protein` (`--assay`): `counts` = raw per-cell intensities, `data` = `asinh(intensity / cofactor)` with vollmilch's cofactors. Values: `embedding.compartment` and `embedding.stat`, or `--compartment` / `--stat`.
+- metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_<res>_<embedding>`, `leiden_harmony_<res>_<embedding>`), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
+- reductions: every UMAP (`umap_all`, `umap_all_harmony`, …; cells outside a subsampled embedding are `NA`) and `spatial` (x and −y in µm, so `DimPlot(obj, reduction = "spatial")` shows the tissue as in the image).
+
+The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes.tsv.gz`), plus `asinh.mtx.gz`, `metadata.csv.gz` and `reduction_*.csv.gz`. Zeros are not stored, so background-subtracted data stays small.
+
 ## To SpatialData
 
 ```bash
@@ -228,7 +250,7 @@ vollmilch to_spatialdata config.yaml --gates gates.json   # -> vollmilch_out/spa
 
 writes a [SpatialData](https://spatialdata.scverse.org) store for scverse tools (squidpy, spatialdata-plot, napari-spatialdata). Install with the `spatial` extra (see Install).
 - table `cells` (AnnData): `X` = raw intensities, `layers["asinh"]` with vollmilch's cofactors (`var["cofactor"]`); `obs` = the same columns as the Seurat metadata (sample, position, morphology, `leiden_<res>_<embedding>`, populations and gates), `obsm["spatial"]` (x/y in µm) and `obsm["X_umap_<embedding>[_harmony]"]`. The table annotates the cell masks (`region` = `<sample>_cells`, `object_id` = label value), so masks can be coloured by any column. Names must be plain in SpatialData: a gate `CD3+` becomes `gate_CD3pos`.
-- labels `<sample>_cells` and `<sample>_nuclei`: the masks, placed at the sample's position in its image.
+- labels `<sample>_cells` and `<sample>_nuclei`: the masks, placed at the sample's position in its image (grid mode: only `<sample>_cells`, the squares).
 - shapes `<image>_regions`: the region outlines.
 - coordinate systems: one per source image, named after it, in µm. Separate slides (several qptiffs, ROIs) are not overlaid.
 
@@ -256,8 +278,9 @@ sdata = vollmilch.read_spatialdata("vollmilch_out/spatialdata.zarr")
 ```
 vollmilch_out/
   samples/<sample>/  cells.parquet  nuclei_labels.tif  cell_labels.tif  thumbs.npz  meta.json  spots.parquet
+                     grid.parquet  (mode grid; no nuclei_labels.tif)
   embeddings/<name>.parquet|json
-  qc/<sample>_segmentation.png  <sample>_spots_<channel>.png
+  qc/<sample>_segmentation.png  <sample>_spots_<channel>.png  <sample>_grid.png
   spots/summary.csv
   cofactors/  cofactors.html  suggested.csv  per_sample.csv
   images/<image>.ome.tif        (PNG sources)

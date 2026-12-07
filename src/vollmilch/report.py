@@ -45,6 +45,12 @@ class Blob:
         return base64.b64encode(gzip.compress(raw, compresslevel=6, mtime=0)).decode("ascii")
 
 
+def _thumb_bin(thumbs) -> int:
+    """Binning of the stored thumbnails (grid squares); 1 for cells and older files."""
+    z = next(iter(thumbs.values()))
+    return int(z["bin"]) if "bin" in getattr(z, "files", z) else 1
+
+
 def _choose_rows(df: pd.DataFrame, thumb_ids: dict, cap: int, cap_total: int) -> np.ndarray:
     rows = []
     n_samples = df["sample"].nunique()
@@ -180,7 +186,7 @@ def build_report(cfg, out_path: Path | None = None, gates_path=None, title=None)
                     colors = colors[:i] + ["#3d6bff" if c.lower() in NUCLEAR else next(pal)] + colors[i + 1:]
             thumb_meta = {"channels": t_chans, "colors": colors[: len(t_chans)], "size": size, "n": len(sel), "atlases": atlases,
                           "spots": bool((O & 4).any()),
-                          "size_um": size * float(sample_meta(cfg, samples[0])["pixel_size_um"])}
+                          "size_um": size * _thumb_bin(thumbs) * float(sample_meta(cfg, samples[0])["pixel_size_um"])}
             log.info("report: %d thumbnails (%d channels, %d px)", len(sel), C, size)
 
     smeta = []
@@ -202,6 +208,8 @@ def build_report(cfg, out_path: Path | None = None, gates_path=None, title=None)
         "embeddings": emb_meta, "thumbs": thumb_meta, "blob": blob.index,
         "thumb_blob": tblob.index if tblob else None, "gates": gates,
         "segmentation_mode": cfg["segmentation"]["mode"],
+        "grid_um": (cfg["segmentation"]["grid_px"] * float(smeta[0]["pixel_size_um"])
+                    if cfg["segmentation"]["mode"] == "grid" and smeta else None),
     }
     tpl = resources.files("vollmilch").joinpath("viewer/viewer.html").read_text(encoding="utf-8")
     html = (tpl.replace("__TITLE__", manifest["title"].replace("<", "&lt;"))
