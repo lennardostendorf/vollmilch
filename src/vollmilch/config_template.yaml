@@ -38,6 +38,8 @@ segmentation:
   mode: expand                  # nuclei : nuclei only (cell = nucleus)
                                 # expand : nuclei + ring of expand_um (like QuPath cell expansion)
                                 # cells  : nuclei AND whole cells with Cellpose-SAM, matched
+                                # grid   : squares of grid_px instead of cells (no Cellpose); each square
+                                #          is one object, markers are measured in the cell compartment
   nuclear_channel: DAPI
   cyto_channels: []             # mode=cells: membrane/cytoplasm markers combined into one channel
   cyto_combine: max             # max | mean (after per-channel normalisation)
@@ -55,6 +57,15 @@ segmentation:
   normalize_percentiles: [1, 99.8]   # per channel, computed over the whole region
   tile_px: 2048                 # region is segmented in overlapping windows
   overlap_px: 160               # must exceed the largest cell diameter in pixels
+  # mode=grid: squares aligned to the image's pixel (0, 0), clipped to the region
+  grid_px: 64                   # side of a square in pixels (64 px = 20.8 µm at 0.325 µm/px)
+  grid_min_region_fraction: 0.5 # keep squares at least this much inside the region outline
+  grid_min_tissue_fraction: 0.25  # ... and at least this much tissue (0 = keep all; stored as tissue_fraction)
+  grid_tissue_channels: null    # channels that show tissue; null = the nuclear channel, and every feature
+                                # channel too if transform.background_subtracted
+  grid_tissue_threshold: 0.1    # tissue = at least this share of stained pixels nearby (stained: above
+                                # the channel's Otsu threshold, or > 0 if background_subtracted)
+  grid_tissue_smooth_um: 5.0    # "nearby": Gaussian smoothing of the stained pixels
 
 # ---------------------------------------------------------------- features
 features:

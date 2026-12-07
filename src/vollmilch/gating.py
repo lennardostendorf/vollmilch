@@ -18,7 +18,7 @@ from .embed import cofactor, leiden_columns, marker_names
 log = logging.getLogger("vollmilch")
 
 CAT_BASE = ["sample", "image"]
-NON_FEATURE = {"cell_id", "object_id", "sample", "image", "has_nucleus", "x_px", "y_px"}
+NON_FEATURE = {"cell_id", "object_id", "sample", "image", "has_nucleus", "x_px", "y_px", "grid_row", "grid_col"}
 
 
 def round_sig(x, sig=4) -> np.ndarray:
@@ -82,7 +82,7 @@ def viewer_features(df: pd.DataFrame, cfg, embeddings: dict | None = None):
     for c in df.columns:
         if c.startswith(("nucleus:", "cell:")) and c.count(":") == 1:
             cols[c] = round_sig(df[c].to_numpy(np.float64))
-            grp = "Nucleus" if c.startswith("nucleus:") else "Cell shape"
+            grp = "Nucleus" if c.startswith("nucleus:") else ("Square" if cfg["segmentation"]["mode"] == "grid" else "Cell shape")
             desc.append({"key": c, "label": c.split(":", 1)[1], "group": grp})
     for c in df.columns:
         if c.startswith("spots:") and c.count(":") == 2:

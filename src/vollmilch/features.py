@@ -172,6 +172,26 @@ class SortedIndex:
         return out
 
 
+def feature_channels(source, cfg) -> list[str]:
+    """features.channels (all = every channel) minus features.exclude."""
+    fc = cfg["features"]
+    chans = source.channel_names if fc["channels"] in ("all", None) else list(fc["channels"])
+    excl = set(fc.get("exclude") or [])
+    return [c for c in chans if c not in excl]
+
+
+GRID_THUMB_MAX = 80  # grid squares: larger thumbnail crops are binned down to about this size
+
+
+def _bin_crops(crops: np.ndarray, b: int) -> np.ndarray:
+    """(n, s, s) -> (n, s/b, s/b) block means (s is a multiple of b); keeps the dtype."""
+    if b == 1:
+        return crops
+    n, s, _ = crops.shape
+    m = crops.reshape(n, s // b, b, s // b, b).astype(np.float32).mean((2, 4))
+    return np.round(m).astype(crops.dtype) if crops.dtype.kind in "ui" else m.astype(crops.dtype)
+
+
 def _thumb_crops(img, centers, half):
     """img 2-D; centers (n, 2) int (y, x); returns (n, 2h, 2h) zero-padded crops."""
     H, W = img.shape
@@ -186,38 +206,47 @@ def _thumb_crops(img, centers, half):
     return out
 
 
-def _thumb_outlines(nuc, cell, ids, centers, half):
-    """uint8 (n, s, s): bit 1 = nucleus outline, bit 2 = cell outline of the object itself."""
-    nc = _thumb_crops(nuc, centers, half)
+def _thumb_outlines(nuc, cell, ids, centers, half, b=1):
+    """uint8 (n, s, s): bit 1 = nucleus outline, bit 2 = cell outline of the object itself.
+    nuc None: cell outlines only. b > 1: outlines of the crops binned by b (s = 2 * half / b)."""
     cc = _thumb_crops(cell, centers, half)
-    out = np.zeros(nc.shape, np.uint8)
+    if b > 1:  # object membership of a binned pixel = majority of its b x b pixels
+        n, s, _ = cc.shape
+        own = (cc == np.asarray(ids, cc.dtype)[:, None, None]).reshape(n, s // b, b, s // b, b).mean((2, 4)) >= 0.5
+        cc = np.where(own, np.asarray(ids, cc.dtype)[:, None, None], 0).astype(cc.dtype)
+    parts = [(cc, 2)]
+    if nuc is not None and b == 1:
+        parts.insert(0, (_thumb_crops(nuc, centers, half), 1))
+    out = np.zeros(cc.shape, np.uint8)
     for i, oid in enumerate(ids):
-        for crop, bit in ((nc[i], 1), (cc[i], 2)):
+        for crops, bit in parts:
+            crop = crops[i]
             m = crop == oid
             if m.any():
-                b = m & ~ndi.binary_erosion(m, border_value=0)
-                out[i][b] |= bit
+                edge = m & ~ndi.binary_erosion(m, border_value=0)
+                out[i][edge] |= bit
     return out
 
 
-def extract_features(source, region, nuc, cell, cfg, rng=None):
-    """Returns (table, thumbs dict)."""
+def extract_features(source, region, nuc, cell, cfg, rng=None, grid=None):
+    """Returns (table, thumbs dict). Grid mode (segmentation.mode grid): nuc is None, `grid` is the
+    table of the squares from segmentation.grid_region (row i = object i + 1)."""
     px = source.pixel_size_um
     y0, y1, x0, x1 = region.bbox
-    H = nuc.shape[0]
+    H = cell.shape[0]
     n = int(cell.max())
     fc = cfg["features"]
     mode = cfg["segmentation"]["mode"]
     rng = rng or np.random.default_rng(0)
 
-    chans = source.channel_names if fc["channels"] in ("all", None) else list(fc["channels"])
-    excl = set(fc.get("exclude") or [])
-    chans = [c for c in chans if c not in excl]
+    chans = feature_channels(source, cfg)
     for c in chans:
         source.channel_index(c)
     comps = list(dict.fromkeys(fc["compartments"]))
     if mode == "nuclei":
         comps = ["nucleus"] if any(c in comps for c in ("nucleus", "cell")) else []
+    if nuc is None:  # grid squares: no nucleus
+        comps = ["cell"]
     stats = list(fc["stats"])
     order = [st for st in stats if st in ORDER_STATS or is_percentile(st)]
 
@@ -235,10 +264,18 @@ def extract_features(source, region, nuc, cell, cfg, rng=None):
     df = pd.DataFrame({"object_id": ids, "x_px": cx + x0 + 0.5, "y_px": cy + y0 + 0.5})
     df["x_um"] = df["x_px"] * px
     df["y_um"] = df["y_px"] * px
-    nm = _morph(nuc, n, px, "nucleus")
-    df["has_nucleus"] = nm["nucleus:area_um2"].notna().values
-    df = pd.concat([df, nm.reset_index(drop=True)], axis=1)
-    if mode != "nuclei":
+    if nuc is None:  # squares: shape says nothing; area (inside the region) and the grid position do
+        df["grid_row"] = grid["grid_row"].to_numpy() if grid is not None else -1
+        df["grid_col"] = grid["grid_col"].to_numpy() if grid is not None else -1
+        df["cell:area_um2"] = cnt_c[1:] * px**2
+        if grid is not None:
+            df["cell:region_fraction"] = grid["region_fraction"].to_numpy()
+            df["cell:tissue_fraction"] = grid["tissue_fraction"].to_numpy()
+    else:
+        nm = _morph(nuc, n, px, "nucleus")
+        df["has_nucleus"] = nm["nucleus:area_um2"].notna().values
+        df = pd.concat([df, nm.reset_index(drop=True)], axis=1)
+    if mode not in ("nuclei", "grid"):
         cm = _morph(cell, n, px, "cell").drop(columns=["cell:major_axis_um", "cell:minor_axis_um"])
         df = pd.concat([df, cm.reset_index(drop=True)], axis=1)
         with np.errstate(invalid="ignore", divide="ignore"):
@@ -261,23 +298,29 @@ def extract_features(source, region, nuc, cell, cfg, rng=None):
     for c in t_chans:
         source.channel_index(c)
     half = max(4, int(round(tc.get("size_um", 20) / px / 2)))
+    t_bin = 1
+    if mode == "grid":  # the square and a margin, binned down when large
+        g = int(cfg["segmentation"]["grid_px"])
+        half = max(half, int(np.ceil(0.6 * g)))
+        t_bin = max(1, int(np.ceil(2 * half / GRID_THUMB_MAX)))
+        half = int(np.ceil(half / t_bin)) * t_bin  # crop side 2 * half divisible by the bin
     n_t = min(n, int(tc.get("max_per_sample", 3000)))
     t_ids = np.sort(rng.choice(ids, n_t, replace=False)) if n_t < n else ids.copy()
     t_centers = (np.stack([np.round(cy[t_ids - 1]).astype(int), np.round(cx[t_ids - 1]).astype(int)], 1)
                  if n_t else np.zeros((0, 2), int))
-    thumbs = {"ids": t_ids, "channels": t_chans, "half": half, "imgs": {}}
+    thumbs = {"ids": t_ids, "channels": t_chans, "half": half // t_bin, "bin": t_bin, "imgs": {}}
     if n_t:
-        thumbs["outlines"] = _thumb_outlines(nuc, cell, t_ids, t_centers, half)
+        thumbs["outlines"] = _thumb_outlines(nuc, cell, t_ids, t_centers, half, t_bin)
 
     # --- channel loop
     nuc_ch = cfg["segmentation"]["nuclear_channel"]
-    texture = fc.get("nuclear_texture", True)
+    texture = fc.get("nuclear_texture", True) and nuc is not None
     read_list = list(dict.fromkeys(chans + t_chans + ([nuc_ch] if texture else [])))
     newcols = {}
     for ch in read_list:
         img = source.read(region.image, ch, (y0, y1, x0, x1))
         if ch in t_chans and n_t:
-            thumbs["imgs"][ch] = _thumb_crops(img, t_centers, half)
+            thumbs["imgs"][ch] = _bin_crops(_thumb_crops(img, t_centers, half), t_bin)
         need_sd = "sd" in stats or (ch == nuc_ch and texture)
         sums = {c: np.zeros(n + 1) for c in comps}
         sq = {c: np.zeros(n + 1) for c in comps} if need_sd else {}
@@ -362,7 +405,7 @@ def qc_overlay(source, region, nuc, cell, cfg, out_path, size=600):
     g = np.clip((d - lo) / max(hi - lo, 1e-9), 0, 1)
     g = (np.sqrt(g) * 220).astype(np.uint8)
     rgb = np.stack([g, g, g], -1)
-    nb = find_boundaries(nuc[y0:y1, x0:x1], mode="inner")
+    nb = find_boundaries(nuc[y0:y1, x0:x1], mode="inner") if nuc is not None else np.zeros((y1 - y0, x1 - x0), bool)
     cb = find_boundaries(cell[y0:y1, x0:x1], mode="inner")
     rgb[cb] = (255, 60, 220)
     rgb[nb] = (40, 230, 255)

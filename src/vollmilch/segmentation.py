@@ -1,4 +1,5 @@
-"""Nucleus / cell segmentation with Cellpose-SAM in overlapping windows.
+"""Nucleus / cell segmentation with Cellpose-SAM in overlapping windows, or a grid of squares
+(segmentation.mode grid, at the end of this file).
 
 Each window is segmented independently; an object is kept by the window whose core
 (the window minus half the overlap on interior sides) contains its centroid, so every
@@ -287,6 +288,155 @@ def finalize(nuclei, cells, mask, min_nuc_px, min_cell_px):
     m = np.zeros(n + 1, np.uint32)
     m[keep] = np.arange(1, keep.sum() + 1, dtype=np.uint32)
     return m[nuclei], m[cells]
+
+
+# ---------------------------------------------------------------------------- grid
+def grid_squares(bbox, image_shape, g):
+    """Squares of side g aligned to image pixel (0, 0) that touch the bbox.
+    Returns (raw labels of the bbox: row-major square number + 1, first square row and column,
+    number of square rows and columns, full area of each square inside the image)."""
+    y0, y1, x0, x1 = bbox
+    H, W = image_shape
+    r0, c0 = y0 // g, x0 // g
+    nr, nc = (y1 - 1) // g - r0 + 1, (x1 - 1) // g - c0 + 1
+    rows = (np.arange(y0, y1) // g - r0).astype(np.int64)
+    cols = (np.arange(x0, x1) // g - c0).astype(np.int64)
+    raw = (rows[:, None] * nc + cols[None, :] + 1).astype(np.uint32)
+    hs = np.minimum((np.arange(nr) + r0 + 1) * g, H) - (np.arange(nr) + r0) * g
+    ws = np.minimum((np.arange(nc) + c0 + 1) * g, W) - (np.arange(nc) + c0) * g
+    area = (hs[:, None] * ws[None, :]).ravel().astype(np.float64)
+    return raw, r0, c0, nr, nc, area
+
+
+def _block_reduce(a: np.ndarray, f: int, fn=np.mean) -> np.ndarray:
+    """f x f block reduction (edge blocks padded with edge values)."""
+    if f == 1:
+        return a.astype(np.float32)
+    H, W = a.shape
+    ph, pw = (-H) % f, (-W) % f
+    if ph or pw:
+        a = np.pad(a, ((0, ph), (0, pw)), mode="edge")
+    return fn(a.reshape(a.shape[0] // f, f, a.shape[1] // f, f), axis=(1, 3)).astype(np.float32)
+
+
+def tissue_channels(source, cfg) -> list[str]:
+    """segmentation.grid_tissue_channels; by default the nuclear channel, and for background-
+    subtracted images every feature channel too (any stained pixel is tissue)."""
+    seg = cfg["segmentation"]
+    tc = seg.get("grid_tissue_channels")
+    if tc:
+        return list(tc) if not isinstance(tc, str) else [tc]
+    out = [seg["nuclear_channel"]]
+    if cfg["transform"].get("background_subtracted"):
+        from .features import feature_channels
+
+        out += feature_channels(source, cfg)
+    return list(dict.fromkeys(out))
+
+
+def tissue_mask(source, region, cfg, mask, f):
+    """Returns (tissue at 1/f resolution: bool, ceil(h/f) x ceil(w/f); share of the region that
+    is tissue).
+
+    A pixel is stained if it is > 0 (background-subtracted images) or above the Otsu threshold of
+    its channel in the region. The share of stained pixels in any tissue channel, smoothed by
+    grid_tissue_smooth_um, must reach grid_tissue_threshold. Unlike a threshold on the mean
+    intensity this does not split tissue that fills the whole region into bright and dim parts.
+    Islands under 68 µm² (CORAL's default) are removed."""
+    from skimage.filters import threshold_otsu
+
+    seg = cfg["segmentation"]
+    px = source.pixel_size_um
+    bs = bool(cfg["transform"].get("background_subtracted"))
+    mask_s = _block_reduce(mask.astype(np.float32), f) >= 0.5
+    comb = None
+    for ch in tissue_channels(source, cfg):
+        a = source.read(region.image, ch, region.bbox)
+        if bs:
+            thr = 0
+        else:
+            st = max(1, int(np.sqrt(a.size / 4e6)))  # a regular sample of about 4 M pixels
+            sub, m = a[::st, ::st], mask[::st, ::st]
+            vals = sub[m] if m.any() else sub.ravel()
+            thr = threshold_otsu(vals) if vals.size and vals.min() < vals.max() else np.inf
+        v = _block_reduce(a > thr, f)
+        del a
+        comb = v if comb is None else np.maximum(comb, v)
+    sig = float(seg.get("grid_tissue_smooth_um", 5.0)) / px / f
+    if sig > 0:
+        comb = ndi.gaussian_filter(comb, sig)
+    tis = (comb >= float(seg.get("grid_tissue_threshold", 0.1))) & mask_s
+    min_area = max(1, int(round(68.0 / (px * f) ** 2)))
+    if tis.any() and min_area > 1:  # (skimage's remove_small_objects changed its arguments in 0.26)
+        cc, _ = ndi.label(tis)
+        tis = (np.bincount(cc.ravel()) >= min_area)[cc] & tis
+    share = float(tis.sum() / max(1, mask_s.sum()))
+    return tis, share
+
+
+def grid_region(source, region, cfg):
+    """Squares of segmentation.grid_px instead of cells. Returns (labels of the region bbox,
+    uint32, 1..N row-major, 0 outside the region or for dropped squares; DataFrame of the kept
+    squares (grid_row, grid_col, region_fraction, tissue_fraction), row i = label i + 1; tissue
+    mask at 1/f; f)."""
+    import pandas as pd
+
+    seg = cfg["segmentation"]
+    g = int(seg["grid_px"])
+    info = source.image(region.image)
+    mask = region.mask()
+    raw, r0, c0, nr, nc, area = grid_squares(region.bbox, (info.height, info.width), g)
+    n_raw = nr * nc
+    raw[~mask] = 0
+    region_frac = np.bincount(raw.ravel(), minlength=n_raw + 1)[1:] / area
+    min_t = float(seg.get("grid_min_tissue_fraction", 0.25))
+    f = max(1, min(g // 4, int(round(float(seg.get("grid_tissue_smooth_um", 5.0)) / source.pixel_size_um / 2))))
+    tis, share = tissue_mask(source, region, cfg, mask, f)
+    # tissue share per square from the 1/f mask: every block counts f*f pixels of the square it starts in
+    bh, bw = tis.shape
+    by = (np.arange(bh) * f + region.bbox[0]) // g - r0
+    bx = (np.arange(bw) * f + region.bbox[2]) // g - c0
+    sq = by[:, None] * nc + bx[None, :]
+    tissue_frac = np.bincount(sq[tis].ravel(), minlength=n_raw)[:n_raw] * float(f * f) / area
+    tissue_frac = np.clip(tissue_frac, 0, 1)
+    keep = (region_frac >= float(seg.get("grid_min_region_fraction", 0.5))) & (region_frac > 0)
+    keep &= tissue_frac >= min_t
+    ids = np.flatnonzero(keep)
+    mapping = np.zeros(n_raw + 1, np.uint32)
+    mapping[ids + 1] = np.arange(1, len(ids) + 1, dtype=np.uint32)
+    lab = mapping[raw]
+    table = pd.DataFrame({"grid_row": (ids // nc + r0).astype(np.int64), "grid_col": (ids % nc + c0).astype(np.int64),
+                          "region_fraction": region_frac[ids], "tissue_fraction": tissue_frac[ids]})
+    n_in = int((region_frac > 0).sum())
+    log.info("  %s: %d of %d squares of %d px (%.1f µm) kept; %.0f%% of the region is tissue",
+             region.sample, len(ids), n_in, g, g * source.pixel_size_um, 100 * share)
+    return lab, table, tis, f
+
+
+def grid_qc(source, region, cfg, lab, tis, f, out_path, max_side=1600):
+    """PNG of the region: nuclear channel (grey), tissue mask (green tint), kept squares outlined
+    (yellow), dropped parts of the region dimmed."""
+    from PIL import Image
+
+    seg = cfg["segmentation"]
+    g = int(seg["grid_px"])
+    h, w = lab.shape
+    s = max(1, int(np.ceil(max(h, w) / max_side)))
+    d = _block_reduce(source.read(region.image, seg["nuclear_channel"], region.bbox), s)
+    lo, hi = percentile_range(d, None, (1, 99.7))
+    grey = np.sqrt(np.clip((d - lo) / (hi - lo), 0, 1)) * 220
+    rgb = np.stack([grey] * 3, -1)
+    t = np.repeat(np.repeat(tis, f, 0), f, 1)[:h, :w][::s, ::s][: grey.shape[0], : grey.shape[1]]
+    rgb[t, 1] = np.clip(rgb[t, 1] * 0.6 + 90, 0, 255)
+    sub = lab[::s, ::s][: grey.shape[0], : grey.shape[1]]
+    rgb[sub == 0] *= 0.35
+    y0, _, x0, _ = region.bbox
+    yy = (np.arange(sub.shape[0]) * s + y0) % g < s
+    xx = (np.arange(sub.shape[1]) * s + x0) % g < s
+    edge = (yy[:, None] | xx[None, :]) & (sub > 0)
+    rgb[edge] = (255, 210, 0)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(rgb.astype(np.uint8)).save(out_path)
 
 
 def segment_region(source, region, cfg, backend=None):

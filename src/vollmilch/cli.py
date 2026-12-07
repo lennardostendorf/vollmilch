@@ -104,6 +104,7 @@ def cmd_inspect(a):
         print(f"  {r.sample:30s} image {r.image}  bbox {w} x {h} px" + (f"  {area:.2f} mm²" if area is not None else ""))
     seg = cfg["segmentation"]
     need = [seg["nuclear_channel"], *seg.get("cyto_channels", []), *(cfg["thumbnails"].get("channels") or []),
+            *(seg.get("grid_tissue_channels") or [] if seg["mode"] == "grid" else []),
             *(cfg["spots"].get("channels") or [])]
     if cfg["features"]["channels"] not in ("all", None):
         need += list(cfg["features"]["channels"])

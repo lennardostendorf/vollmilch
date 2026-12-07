@@ -23,8 +23,10 @@ def _rgb(hexcol: str):
     return [int(h[i:i + 2], 16) for i in (0, 2, 4)]
 
 
-def _contours(lab: np.ndarray, offset_xy):
-    """dict object id -> list of [x, y] (closed ring, image pixel coordinates)."""
+def _contours(lab: np.ndarray, offset_xy, boxes=False):
+    """dict object id -> list of [x, y] (closed ring, image pixel coordinates). boxes (grid squares):
+    an object that fills its bounding box gets the box's outer edges, so neighbouring squares share
+    their edges instead of leaving a gap between the pixel-centre outlines."""
     out = {}
     ox, oy = offset_xy
     for oid, sl in enumerate(ndi.find_objects(lab), 1):
@@ -36,7 +38,7 @@ def _contours(lab: np.ndarray, offset_xy):
             continue
         c = max(cs, key=cv2.contourArea)[:, 0, :].astype(np.float64)
         x0, y0 = sl[1].start + ox, sl[0].start + oy
-        if len(c) < 3:  # 1–2 px wide objects: use the bounding box
+        if len(c) < 3 or (boxes and sub.all()):  # 1–2 px wide objects, whole squares: the bounding box
             h, w = sub.shape
             ring = [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]]
         else:
@@ -144,10 +146,10 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
                 y0, _, x0, _ = meta["bbox"]
                 sd = cfg.sample_dir(s)
                 cell_lab = read_labels(sd / "cell_labels.tif")
-                cell_c = _contours(cell_lab, (x0, y0))
+                cell_c = _contours(cell_lab, (x0, y0), boxes=mode == "grid")
                 del cell_lab
                 nuc_c = {}
-                if mode != "nuclei":
+                if mode not in ("nuclei", "grid"):
                     nuc_lab = read_labels(sd / "nuclei_labels.tif")
                     nuc_c = _contours(nuc_lab, (x0, y0))
                     del nuc_lab
@@ -161,7 +163,7 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
                     if ring is None:
                         continue
                     cid = f"{s}:{oid}"
-                    props = {"objectType": "cell" if mode != "nuclei" else "detection", "name": cid}
+                    props = {"objectType": {"nuclei": "detection", "grid": "tile"}.get(mode, "cell"), "name": cid}
                     b = bsel[k]
                     if b >= 0:
                         props["classification"] = {"name": qnames[b + 1], "color": colors[b + 1]}

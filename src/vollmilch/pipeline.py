@@ -13,7 +13,7 @@ import tifffile
 
 from .features import extract_features, qc_overlay
 from .regions import get_regions
-from .segmentation import make_backend, segment_region
+from .segmentation import grid_qc, grid_region, make_backend, segment_region, tissue_channels
 from .sources import PngFolderSource, open_source
 
 log = logging.getLogger("vollmilch")
@@ -49,16 +49,39 @@ def process_sample(source, region, cfg, backend=None, force=False, reuse_segment
     d = cfg.sample_dir(region.sample)
     d.mkdir(parents=True, exist_ok=True)
     meta_p = d / "meta.json"
-    if not force and not reuse_segmentation and meta_p.exists() and json.loads(meta_p.read_text()).get("complete"):
-        log.info("%s: done already (use --force to redo)", region.sample)
-        return backend
+    if not force and not reuse_segmentation and meta_p.exists():
+        old = json.loads(meta_p.read_text())
+        if old.get("complete"):
+            if old.get("segmentation_mode", cfg["segmentation"]["mode"]) != cfg["segmentation"]["mode"]:
+                log.warning("%s: segmented with mode %s, the config says %s; use --force to redo", region.sample,
+                            old.get("segmentation_mode"), cfg["segmentation"]["mode"])
+            log.info("%s: done already (use --force to redo)", region.sample)
+            return backend
     t0 = time.time()
     log.info("%s: region %s of image %s, %d x %d px", region.sample, region.name, region.image, region.shape[1], region.shape[0])
-    nuc_p, cell_p = d / "nuclei_labels.tif", d / "cell_labels.tif"
-    if reuse_segmentation and nuc_p.exists() and cell_p.exists():
+    nuc_p, cell_p, grid_p = d / "nuclei_labels.tif", d / "cell_labels.tif", d / "grid.parquet"
+    grid_mode = cfg["segmentation"]["mode"] == "grid"
+    grid = None
+    if grid_mode:  # squares instead of cells: no nuclei, no Cellpose
+        nuc = None
+        if reuse_segmentation and cell_p.exists() and grid_p.exists():
+            cell, grid = read_labels(cell_p), pd.read_parquet(grid_p)
+            log.info("  reusing the grid (%d squares)", int(cell.max()))
+        else:
+            cell, grid, tis, f = grid_region(source, region, cfg)
+            _write_labels(cell_p, cell)
+            grid.to_parquet(grid_p, index=False)
+            try:
+                grid_qc(source, region, cfg, cell, tis, f, cfg.out / "qc" / f"{region.sample}_grid.png")
+            except Exception as e:  # QC image is a convenience
+                log.warning("  grid QC image failed: %s", e)
+            del tis
+        nuc_p.unlink(missing_ok=True)  # from an earlier run with cells
+    elif reuse_segmentation and nuc_p.exists() and cell_p.exists():
         nuc, cell = read_labels(nuc_p), read_labels(cell_p)
         log.info("  reusing segmentation (%d objects)", int(cell.max()))
     else:
+        grid_p.unlink(missing_ok=True)
         if backend is None:
             backend = make_backend(cfg["segmentation"], source.pixel_size_um)
         nuc, cell = segment_region(source, region, cfg, backend)
@@ -67,7 +90,7 @@ def process_sample(source, region, cfg, backend=None, force=False, reuse_segment
     n = int(cell.max())
     log.info("  %d objects; extracting features", n)
     rng = np.random.default_rng(sample_seed(region.sample, cfg["embedding"].get("seed", 0)))
-    df, thumbs = extract_features(source, region, nuc, cell, cfg, rng)
+    df, thumbs = extract_features(source, region, nuc, cell, cfg, rng, grid=grid)
     spot_summary = None
     spots_p = d / "spots.parquet"
     if cfg["spots"].get("channels"):
@@ -92,7 +115,7 @@ def process_sample(source, region, cfg, backend=None, force=False, reuse_segment
     if len(thumbs["ids"]):
         np.savez_compressed(
             d / "thumbs.npz", ids=thumbs["ids"], channels=np.array(thumbs["channels"]),
-            outlines=thumbs.get("outlines"), half=thumbs["half"],
+            outlines=thumbs.get("outlines"), half=thumbs["half"], bin=thumbs.get("bin", 1),
             **{f"img_{i}": thumbs["imgs"][c] for i, c in enumerate(thumbs["channels"])},
         )
     try:
@@ -106,11 +129,15 @@ def process_sample(source, region, cfg, backend=None, force=False, reuse_segment
         "image_path": source.image(region.image).path, "image_series": source.image(region.image).series,
         "seconds": round(time.time() - t0, 1),
     })
+    if grid_mode:
+        meta["grid"] = {k: cfg["segmentation"][k] for k in ("grid_px", "grid_min_region_fraction", "grid_min_tissue_fraction",
+                                                          "grid_tissue_threshold", "grid_tissue_smooth_um")}
+        meta["grid"]["grid_tissue_channels"] = tissue_channels(source, cfg)
     if spot_summary:
         meta["spots"] = spot_summary
         meta["spot_settings"] = {k: v for k, v in cfg["spots"].items()}
     meta_p.write_text(json.dumps(meta, indent=1))
-    log.info("%s: %d cells in %.0f s", region.sample, n, time.time() - t0)
+    log.info("%s: %d %s in %.0f s", region.sample, n, "squares" if grid_mode else "cells", time.time() - t0)
     return backend
 
 
