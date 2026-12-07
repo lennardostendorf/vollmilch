@@ -290,8 +290,8 @@ def main(argv=None):
     s.add_argument("--samples", help="comma-separated sample names")
     s.add_argument("--max-pixels", type=int, default=2_000_000, help="pixels sampled per sample (random windows)")
     s.add_argument("--subtracted", choices=["p1-cells", "p1-pixels"], default="p1-cells",
-                   help="background-subtracted images (e.g. MELC): cofactor = 1st percentile of the positive cell values "
-                        "(default) or of the positive pixel values")
+                   help="rule for background-subtracted images (transform.background_subtracted: true, e.g. MELC): "
+                        "cofactor = 1st percentile of the positive cell values (default) or of the positive pixel values")
     s.add_argument("-o", "--output", help="HTML path (default: <output>/cofactors/cofactors.html)")
 
     s = add("pixels", cmd_pixels, "cluster pixels instead of cells (no segmentation; after spatiomic) and build a viewer")

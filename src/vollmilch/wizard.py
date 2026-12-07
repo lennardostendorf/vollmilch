@@ -582,18 +582,26 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
                     hint="each adds ~0.5-1 kB per cell to the report")
     ans["thumbnails"] = [use[i] for i in sel]
 
-    # 8. cofactors: one value (suggested from the pixels) or per marker via `vollmilch cofactors`
+    # 8. background subtraction (decides the cofactor rule), then cofactors: one value (suggested
+    # from the pixels) or per marker via `vollmilch cofactors`
+    ans["background_subtracted"] = ui.choice(
+        "Background-subtracted images", ["no", "yes"], 0,
+        ["raw or offset intensities: the background is a noise peak above 0 (most microscopes, IMC, CyCIF, "
+         "CODEX/PhenoCycler, Vectra/qptiff)",
+         "the background was set to exactly 0 before vollmilch (e.g. the standard MELC preprocessing); "
+         "cofactors then come from the faintest positive values"]) == 1
     markers = [c for c in use if c != ans["nuclear_channel"]] or use
-    sug = suggest_cofactor(k, path, ans.get("pixel_size_um"), markers)
+    sug = suggest_cofactor(k, path, ans.get("pixel_size_um"), markers, subtracted=ans["background_subtracted"])
     ci = ui.choice("asinh cofactor", ["one value", "per marker"], 0,
                    [f"one cofactor for all markers (suggested from this image's pixels: {sug:g})",
                     "suggested per marker by `vollmilch cofactors` after segmenting, saved to cofactors.csv "
                     "(embed and report wait for it)"])
     if ci == 0:
         while True:
-            v = ui.text("Cofactor for asinh(x / cofactor). Typical: ~5 for CyTOF/IMC counts; just above the camera "
-                        "offset for raw fluorescence (often a few hundred in 16-bit images); for background-subtracted "
-                        "images (e.g. MELC) the faintest positive values. Suggested here", f"{sug:g}")
+            v = ui.text("Cofactor for asinh(x / cofactor). Typical: " + (
+                "for background-subtracted images the faintest positive values" if ans["background_subtracted"] else
+                "~5 for CyTOF/IMC counts; just above the camera offset for raw fluorescence (often a few hundred "
+                "in 16-bit images)") + ". Suggested here", f"{sug:g}")
             try:
                 if float(v) > 0:
                     ans["cofactor"] = int(float(v)) if float(v).is_integer() else float(v)
@@ -645,6 +653,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     if "compartments" in ans:
         txt = set_value(txt, "features.compartments", ans["compartments"])
         txt = set_value(txt, "report.compartments", [c for c in ("cell", "nucleus", "cytoplasm") if c in ans["compartments"]])
+    txt = set_value(txt, "transform.background_subtracted", ans["background_subtracted"])
     if "cofactor" in ans:
         txt = set_value(txt, "transform.cofactor", ans["cofactor"], "# all markers; `vollmilch cofactors` suggests per-marker values")
     else:
@@ -663,7 +672,8 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     got = {"type": s["type"], "nuclear_channel": sg["nuclear_channel"], "mode": sg["mode"],
            "exclude": cfg["features"]["exclude"], "spots": cfg["spots"]["channels"], "thumbnails": cfg["thumbnails"]["channels"],
            "regions": cfg["regions"]["type"], "compartments": cfg["features"]["compartments"],
-           "cofactor": cfg["transform"]["cofactor"], "batch_key": cfg["embedding"]["batch_key"] or "none",
+           "cofactor": cfg["transform"]["cofactor"], "background_subtracted": cfg["transform"]["background_subtracted"],
+           "batch_key": cfg["embedding"]["batch_key"] or "none",
            "cofactors_file": Path(cfg["transform"].get("_cofactors_file") or "").name}
     bad = {kk: v for kk, v in got.items() if kk in ans and v != ans[kk]}
     if bad:
@@ -687,10 +697,10 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     return ans
 
 
-def suggest_cofactor(kind, path, px, markers, n_channels=8, window=1024) -> float:
+def suggest_cofactor(kind, path, px, markers, n_channels=8, window=1024, subtracted=False) -> float:
     """One cofactor for all markers from a central window of the first image: per channel the
-    background rule of `vollmilch cofactors` (or the 1st percentile of the positive values in
-    background-subtracted images), median over up to n_channels markers. 5 if nothing usable."""
+    background rule of `vollmilch cofactors` (subtracted: the 1st percentile of the positive
+    values), median over up to n_channels markers. 5 if nothing usable."""
     import numpy as np
 
     from .cofactors import p1_positive, sig2, suggest
@@ -707,8 +717,7 @@ def suggest_cofactor(kind, path, px, markers, n_channels=8, window=1024) -> floa
         vals = []
         for ch in markers[::step][:n_channels]:
             v = src.read(im.name, ch, (y0, y0 + h, x0, x0 + w)).astype(np.float64).ravel()
-            s = suggest(v)
-            c = p1_positive(v) if s["background_removed"] else s["cofactor"]
+            c = p1_positive(v) if subtracted else suggest(v)["cofactor"]
             if np.isfinite(c) and c > 0:
                 vals.append(c)
     except Exception:  # noqa: BLE001

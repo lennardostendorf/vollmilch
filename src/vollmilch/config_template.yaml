@@ -85,6 +85,9 @@ spots:
 # Display transform for markers: asinh(value / cofactor). `vollmilch cofactors` suggests
 # per-marker values and has a viewer to tune them; it writes a CSV usable as `cofactors`.
 transform:
+  background_subtracted: false  # true: background set to exactly 0 before vollmilch (e.g. the standard MELC
+                                # preprocessing); `vollmilch cofactors` then suggests the 1st percentile of the
+                                # positive values instead of measuring the background peak
   cofactor: 5                   # markers without their own value
   cofactors: {}                 # per-marker values, e.g. {CD3: 20, CD68: 50}, or a CSV file
                                 # with columns marker,cofactor, e.g. cofactors: cofactors.csv

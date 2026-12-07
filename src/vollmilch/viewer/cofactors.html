@@ -59,7 +59,7 @@ code,.kbd{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;backg
 <div id="intro">
   <p>Every marker is shown as <code>asinh(intensity / cofactor)</code>, one ridge per sample. Values well below the cofactor are transformed nearly linearly and squeezed towards 0; values well above it are log-scaled. A good cofactor keeps the background (negative cells) as one compact peak near 0 and spreads the positive cells out to its right. The dashed line is <i>intensity = cofactor</i>.</p>
   <p id="howto"></p>
-  <p><b>Suggested</b> = median over samples of each sample's suggestion (▲ on its ridge). With a measurable background: background mode + <span id="ksd"></span> × background SD, the upper edge of the negative cells. Background-subtracted (background set to exactly 0, e.g. MELC): the 1st percentile of the positive cell values (<code>--subtracted p1-pixels</code>: of the positive pixel values).</p>
+  <p><b>Suggested</b> = median over samples of each sample's suggestion (▲ on its ridge). By default: background mode + <span id="ksd"></span> × background SD, the upper edge of the negative cells. With <code>transform.background_subtracted: true</code> in the config (background set to exactly 0, e.g. MELC): the 1st percentile of the positive cell values (<code>--subtracted p1-pixels</code>: of the positive pixel values).</p>
 </div>
 <div id="grid"></div>
 <script id="manifest" type="application/json">/*__MANIFEST__*/null</script>
@@ -193,15 +193,16 @@ function buildCards() {
     const cs = m.per_sample.map(p => p.cofactor).filter(c => c), fb = m.per_sample.map(p => p.frac_below).filter(x => x !== null).sort((a, b) => a - b);
     const spread = cs.length > 1 ? ` (samples ${fmt(Math.min(...cs))}–${fmt(Math.max(...cs))})` : "";
     const fbMed = fb.length ? fb[Math.floor(fb.length / 2)] : 0;
-    const removed = m.per_sample.filter(p => p.background_removed), zf = Math.max(...removed.map(p => p.zero_frac), 0);
+    const zf = Math.max(...m.per_sample.map(p => p.zero_frac || 0), 0);
     const p1 = m.per_sample.filter(p => p.method === "p1-cells" || p.method === "p1-pixels");
-    const pending = (subtracted || removed.length) && !p1.length;  // background-subtracted, but no 1st percentile
+    const pending = subtracted && !p1.length;  // background-subtracted, but no 1st percentile
     const unit = M.level === "pixels" ? "pixels" : "cells";
     const src = m.in_config ? (M.cofactors_file || "config") : `default (transform.cofactor)`;
     el.innerHTML = `<h2>${esc(m.name)}<span class="badge">changed</span><span class="sp"></span></h2>
       <div class="ctl"><input type="range" min="0" max="1000" step="1"><input type="number" min="0" step="any" title="cofactor"><button data-a="s" title="suggested">suggested</button><button data-a="c" title="value from the config">config</button></div>
       <div class="sub">${m.suggested ? `suggested <b>${fmt(m.suggested)}</b>${spread}` : "no suggestion"} · config <b>${fmt(m.current)}</b> <span class="small">${esc(src)}</span></div>
-      ${p1.length ? `<div class="info">Background-subtracted${zf > 0 ? ` (up to ${Math.round(100 * zf)}% of ${M.level} exactly 0)` : " image"}: suggestion = 1st percentile of the positive ${rule} values.</div>` : ""}
+      ${p1.length ? `<div class="info">Background-subtracted (config): suggestion = 1st percentile of the positive ${rule} values.</div>` : ""}
+      ${!subtracted && M.zero_hint != null && zf >= M.zero_hint ? `<div class="warn">${Math.round(100 * zf)}% of the ${unit} are exactly 0. If the image is background-subtracted, set <code>transform.background_subtracted: true</code> in ${esc(M.config_name)} and run <code>vollmilch cofactors</code> again.</div>` : ""}
       ${pending && M.level === "pixels" && rule === "cell" ? `<div class="warn">Background-subtracted: the suggestion is the 1st percentile of the positive cell values. Segment, then run <code>vollmilch cofactors</code> again (or use <code>--subtracted p1-pixels</code>).</div>` : ""}
       ${pending && !(M.level === "pixels" && rule === "cell") ? `<div class="warn">Background-subtracted, but too few positive values for a 1st percentile. Judge by eye.</div>` : ""}
       ${!subtracted && fbMed > 0.1 ? `<div class="warn">${Math.round(100 * fbMed)}% of values lie clearly below the main peak, so the main peak is probably not the background (e.g. a marker on most cells) and the suggestion is too high. Judge by eye.</div>` : ""}
