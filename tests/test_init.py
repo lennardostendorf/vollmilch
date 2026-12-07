@@ -146,6 +146,7 @@ def test_wizard_qptiff(project):
     assert cfg["report"]["compartments"] == ["cell", "nucleus", "cytoplasm"]
     assert cfg["transform"]["_cofactors_missing"] and cfg["transform"]["_cofactors_file"] == str(project / "cofactors.csv")
     assert cfg["embedding"]["batch_key"] == "batch"
+    assert cfg["transform"]["background_subtracted"] is False  # default answer
     assert any("then vollmilch cofactors" in m for m in ui.log)
     # 'none' switches Harmony off
     run_wizard(project / "c2.yaml", ScriptedPrompter({"Regions": "whole images", "Harmony batch": "none"}), cwd=project)
@@ -168,7 +169,9 @@ def test_suggest_cofactor(tmp_path):
     sub[:, :100, :] = rng.uniform(1000, 5000, (2, 100, 300))
     tifffile.imwrite(tmp_path / "sub.ome.tif", sub.astype(np.uint16), ome=True,
                      metadata={"axes": "CYX", "Channel": {"Name": ["DAPI", "A"]}, "PhysicalSizeX": 0.5})
-    assert 1000 <= suggest_cofactor("ome_tiff", tmp_path / "sub.ome.tif", None, ["A"]) <= 1100
+    assert 1000 <= suggest_cofactor("ome_tiff", tmp_path / "sub.ome.tif", None, ["A"], subtracted=True) <= 1100
+    # not declared subtracted: the background rule, never the 1st percentile
+    assert not 1000 <= suggest_cofactor("ome_tiff", tmp_path / "sub.ome.tif", None, ["A"]) <= 1100
     assert suggest_cofactor("ome_tiff", tmp_path / "missing.ome.tif", None, ["A"]) == 5.0
 
 
@@ -189,9 +192,11 @@ def test_wizard_png_asks_pixel_size(tmp_path):
     # what --melc used to preset, answered in the wizard: MELC pixel size, markers over the whole cell
     out2 = tmp_path / "melc.yaml"
     ui = ScriptedPrompter({"Image file": "data", "Pixel size": "0.325", "Regions": "whole images",
-                           "Measure markers in": "cell"})
+                           "Measure markers in": "cell", "Background-subtracted": "yes"})
     run_wizard(out2, ui, cwd=tmp_path)
     cfg = load_config(out2)
+    assert cfg["transform"]["background_subtracted"] is True
+    assert "background_subtracted: true" in out2.read_text()
     assert cfg["source"]["pixel_size_um"] == 0.325 and cfg["features"]["compartments"] == ["cell"]
     assert cfg["report"]["compartments"] == ["cell"]
 

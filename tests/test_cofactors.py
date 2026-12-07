@@ -62,19 +62,18 @@ def test_suggest_flags_ubiquitous_marker():
     assert s["frac_below"] > 0.15
 
 
-def test_background_removed():
-    """Thresholded images (most pixels exactly 0, signal above) have no background to measure."""
+def test_zeros_reported_not_acted_on():
+    """Exact zeros are reported (zero_frac), but never switch the rule: that is the config's job."""
     r = np.random.default_rng(2)
-    signal = r.lognormal(np.log(5000), 1, 20_000)
-    px = np.r_[np.zeros(180_000), signal].round()
-    s = suggest(px, "pixels")
-    assert s["background_removed"] and s["method"] == "none" and np.isnan(s["cofactor"]) and abs(s["zero_frac"] - 0.9) < 1e-9
-    cells = np.r_[np.zeros(30), r.lognormal(np.log(200), 2, 2970)]  # 1 % of cells all 0
-    assert suggest(cells, "cells")["background_removed"]
-    # not removed: Poisson counts (0 is only ~2x as common as 1) and clipped noisy background
-    assert not suggest(np.r_[r.poisson(.5, 160_000), r.poisson(30, 40_000)].astype(float), "pixels")["background_removed"]
-    clipped = np.clip(np.r_[r.normal(0, 20, 160_000), r.lognormal(np.log(800), .6, 40_000)], 0, None)
-    assert not suggest(clipped, "pixels")["background_removed"]
+    px = np.r_[np.zeros(180_000), r.lognormal(np.log(5000), 1, 20_000)].round()
+    s = suggest(px)
+    assert abs(s["zero_frac"] - 0.9) < 1e-9 and "background_removed" not in s
+    # a few cells at exactly 0 next to a normal background peak: the background rule as usual
+    cells = np.r_[np.zeros(30), r.normal(100, 10, 2500), r.lognormal(np.log(2000), .5, 470)]
+    s = suggest(cells)
+    assert s["method"] == "background" and 120 <= s["cofactor"] <= 140 and s["zero_frac"] > 0
+    # Poisson counts (0 is only ~2x as common as 1): not a pile-up
+    assert suggest(np.r_[r.poisson(.5, 160_000), r.poisson(30, 40_000)].astype(float))["zero_frac"] == 0
     # saturation does not become the background peak
     sat = np.r_[r.normal(150, 10, 180_000), np.full(20_000, 65535.0)].round()
     assert 170 <= suggest(sat)["cofactor"] <= 190
@@ -255,7 +254,8 @@ def subtracted(synthetic):
                      metadata={"axes": "CYX", "Channel": {"Name": ms.CHANNELS}, "PhysicalSizeX": 0.5, "PhysicalSizeY": 0.5})
     p = synthetic / "config_sub.yaml"
     p.write_text("project: sub\noutput: out_sub\nsource: {type: ome_tiff, path: sub.ome.tif}\n"
-                 "regions: {type: geojson, path: outlines.geojson}\nsegmentation: {backend: watershed, mode: expand}\n")
+                 "regions: {type: geojson, path: outlines.geojson}\nsegmentation: {backend: watershed, mode: expand}\n"
+                 "transform: {background_subtracted: true}\n")
     return p
 
 
@@ -285,3 +285,28 @@ def test_subtracted_rules(subtracted):
     run_cofactors(cfg, subtracted="p1-pixels")
     t2 = per_sample()
     assert set(t2["method"]) == {"p1-pixels"} and (t2["cofactor"].to_numpy() > t["cofactor"].to_numpy()).mean() > 0.5
+
+
+def test_subtracted_only_from_config(subtracted, caplog):
+    """The same zero-heavy cells with background_subtracted: false keep the background rule for every
+    marker (no guessing from the zeros); the log and the viewer only hint at the setting."""
+    import logging
+
+    import pandas as pd
+
+    from vollmilch.pipeline import run_segmentation
+
+    p = subtracted.parent / "config_sub_off.yaml"
+    p.write_text(subtracted.read_text().replace("background_subtracted: true", "background_subtracted: false")
+                 .replace("out_sub", "out_sub_off"))
+    cfg = load_config(p)
+    run_segmentation(cfg)
+    with caplog.at_level(logging.INFO, "vollmilch"):
+        m = _manifest(run_cofactors(cfg).read_text())
+    assert m["level"] == "cells" and not m["is_subtracted"] and m["zero_hint"] == 0.1
+    t = pd.read_csv(cfg.out / "cofactors" / "per_sample.csv")
+    assert not t["method"].str.startswith("p1").any()
+    assert (t["zero_frac"] >= 0.1).any() and "set transform.background_subtracted: true" in caplog.text
+    p.write_text(p.read_text().replace("background_subtracted: false", "background_subtracted: maybe"))
+    with pytest.raises(ValueError, match="true or false"):
+        load_config(p)

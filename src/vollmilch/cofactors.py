@@ -9,9 +9,9 @@ cells do not reach. On standard data this gives the usual values (about 5 for Cy
 1-2 for IMC counts) and a value just above the camera offset for raw fluorescence.
 
 Background-subtracted images (background thresholded to exactly 0, e.g. the standard MELC
-preprocessing) have no background noise left to measure. They are recognised by a pile-up of exact
-zeros: most pixels, or cells whose every pixel is 0, which noise never produces. If that holds for
-most markers, the image is treated as background-subtracted and every marker gets
+preprocessing) have no background noise left to measure. The config says so
+(transform.background_subtracted: true, asked by `vollmilch init`); it is not guessed from the data,
+because a few cells at exactly 0 also occur in images that are not subtracted. Every marker then gets
   p1-cells   (default) the 1st percentile of the positive (> 0) cell values, or
   p1-pixels  the 1st percentile of the positive pixel values (also before segmentation).
 """
@@ -38,8 +38,9 @@ from .report import Blob
 log = logging.getLogger("vollmilch")
 
 K_SD = 3.0      # cofactor = background mode + K_SD x background SD
-REMOVED = {"pixels": 0.6, "cells": 0.002}  # share piled up at the minimum that means: background removed
-# (noise never makes a whole cell exactly 0, while a clipped noisy background can be ~half the pixels)
+REMOVED = {"pixels": 0.6}  # pixel share at the minimum that `vollmilch pixels` reads as background removed
+ZERO_HINT = {"pixels": 0.5, "cells": 0.1}  # share of exact zeros at which the viewer asks whether the
+# image is background-subtracted (only a hint: transform.background_subtracted decides)
 N_FINE = 2048   # histogram bins per sample and marker stored in the viewer
 SMOOTH = 1.5    # histogram smoothing (bins) for the peak search
 HWHM_PER_SD = np.sqrt(2 * np.log(2))
@@ -146,20 +147,18 @@ def p1_positive(v: np.ndarray) -> float:
     return float(np.percentile(pos, 1)) if pos.size >= P1_MIN_N else np.nan
 
 
-def suggest(v: np.ndarray, level: str = "pixels") -> dict:
+def suggest(v: np.ndarray) -> dict:
     """Suggested cofactor from the background: mode + 3 SD (method "background"). frac_below is
     the fraction of values clearly below the peak (< mode - 3 SD): background is the lowest
     population, so a large value means the main peak is something else (e.g. a marker present on
-    most cells). zero_frac is the share piled up at the minimum; at REMOVED[level] or more the
-    background was removed: no estimate here (method "none"), run_cofactors applies a p1 rule."""
+    most cells). zero_frac is the share piled up at the minimum (reported, not acted on: for
+    background-subtracted images run_cofactors applies a p1 rule instead)."""
     v = np.asarray(v, np.float64)
     v = v[np.isfinite(v)]
     zero_frac = pileup(v) if v.size else 0.0
-    removed = zero_frac >= REMOVED[level]
     out = {"cofactor": np.nan, "method": "none", "background": np.nan, "noise_sd": np.nan,
-           "frac_above": np.nan, "frac_below": np.nan, "zero_frac": float(zero_frac),
-           "background_removed": bool(removed), "n_values": int(v.size)}
-    if removed:
+           "frac_above": np.nan, "frac_below": np.nan, "zero_frac": float(zero_frac), "n_values": int(v.size)}
+    if not v.size:
         return out
     mode, sd = background(v)
     if not np.isfinite(mode):
@@ -239,6 +238,7 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
     if subtracted not in SUBTRACTED_RULES:
         raise ValueError(f"subtracted must be one of {SUBTRACTED_RULES}")
     t0 = time.time()
+    is_subtracted = bool(cfg["transform"].get("background_subtracted"))
     source = open_source(cfg)
     markers = marker_channels(cfg, source)
     if level == "auto":  # cells once every sample is segmented: those are the values transformed
@@ -263,7 +263,7 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
     if not names:
         raise ValueError("no samples" + ("" if level == "pixels" else "; run `vollmilch segment` first or use --from pixels"))
     log.info("cofactors from %s: %d samples, %d markers", level, len(names), len(markers))
-    read_px = level == "pixels" or subtracted == "p1-pixels"
+    read_px = level == "pixels" or (is_subtracted and subtracted == "p1-pixels")
     if read_px and regions is None:
         by_sample = {r.sample: r for r in get_regions(cfg, source)}
         regions = [by_sample[s] for s in names]
@@ -283,11 +283,9 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
             px = np.concatenate([source.read(r.image, m, bb)[wm] for bb, wm in wins]).astype(np.float64) if read_px else None
             v = px if level == "pixels" else df[cell_column(df, cfg, m)].to_numpy(np.float64)[sel]
             v = v[np.isfinite(v)]
-            st = suggest(v, level)
+            st = suggest(v)
             st["p1_cells"] = p1_positive(v) if level == "cells" else np.nan
             st["p1_pixels"] = p1_positive(px) if px is not None else np.nan
-            if px is not None and level == "cells" and pileup(px) >= REMOVED["pixels"]:
-                st["background_removed"] = True  # e.g. DAPI: no zero cells, but most pixels 0
             stats[mi][si] = st
             if v.size:
                 # grid fine enough for the smallest cofactor the slider is likely to reach
@@ -297,13 +295,11 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
                 grids[mi, si] = (c0, u0, u1)
                 ranges[mi, si] = np.percentile(v, [0.1, 99.9])
 
-    # background-subtracted markers, or all markers once most of them are: the chosen p1 rule
-    n_removed = sum(any(st["background_removed"] for st in stats[mi]) for mi in range(Mk))
-    is_subtracted = n_removed >= Mk / 2
+    # background-subtracted (transform.background_subtracted): the chosen p1 rule for every marker
     key = "p1_cells" if subtracted == "p1-cells" else "p1_pixels"
-    for mi in range(Mk):
-        for st in stats[mi]:
-            if st["background_removed"] or is_subtracted:
+    if is_subtracted:
+        for mi in range(Mk):
+            for st in stats[mi]:
                 c = st[key]
                 st.update(cofactor=sig2(c) if np.isfinite(c) and c > 0 else np.nan,
                           method=subtracted if np.isfinite(c) and c > 0 else "none",
@@ -311,8 +307,15 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
     for si, s in enumerate(names):
         log.info("  %s: %s", s, ", ".join(f"{m} {stats[mi][si]['cofactor']:g}" if np.isfinite(stats[mi][si]["cofactor"])
                                           else f"{m} -" for mi, m in enumerate(markers)))
-    if is_subtracted or n_removed:
-        what = "the image is background-subtracted" if is_subtracted else f"{n_removed} markers are background-subtracted"
+    if not is_subtracted:
+        zeros = [m for mi, m in enumerate(markers)
+                 if np.median([st["zero_frac"] for st in stats[mi]]) >= ZERO_HINT[level]]
+        if zeros:
+            log.info("%s: %d%%+ of the %s are exactly 0. If the image is background-subtracted, set "
+                     "transform.background_subtracted: true and run again", ", ".join(zeros),
+                     round(100 * ZERO_HINT[level]), level)
+    else:
+        what = "background-subtracted (transform.background_subtracted)"
         if subtracted == "p1-cells" and level == "pixels":
             log.warning("%s: the suggestion is the 1st percentile of the positive cell values, so segment first and "
                         "run `vollmilch cofactors` again (or use --subtracted p1-pixels)", what)
@@ -341,8 +344,7 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
                      "samples_min": np.nanmin(cs) if np.isfinite(cs).any() else np.nan,
                      "samples_max": np.nanmax(cs) if np.isfinite(cs).any() else np.nan,
                      "frac_below_peak": float(np.nanmedian(fb)) if np.isfinite(fb).any() else np.nan,
-                     "zero_frac": float(np.median(zf)),
-                     "background_removed": int(sum(st["background_removed"] for st in stats[mi]))})
+                     "zero_frac": float(np.median(zf))})
         mmeta.append({
             "name": m, "current": cur, "suggested": sug, "in_config": m in cof,
             "slider": [min(cands) / 30, max(cands) * 30],
@@ -384,7 +386,8 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
         "report_id": hashlib.sha1(f"{cfg.out.resolve()}|{cfg.get('project')}|cofactors".encode()).hexdigest()[:12],
         "created": time.strftime("%Y-%m-%d %H:%M"), "version": __version__, "level": level,
         "max_pixels": max_pixels if level == "pixels" else None,
-        "samples": names, "markers": mmeta, "n_fine": N_FINE, "k_sd": K_SD, "subtracted_rule": subtracted, "is_subtracted": bool(is_subtracted), "blob": blob.index,
+        "samples": names, "markers": mmeta, "n_fine": N_FINE, "k_sd": K_SD, "subtracted_rule": subtracted, "is_subtracted": is_subtracted,
+        "zero_hint": ZERO_HINT[level], "blob": blob.index,
         "default_cofactor": float(cfg["transform"].get("cofactor", 5)),
         "config_name": Path(cfg["_config_path"]).name,
         # as written in the config (relative to it), so the viewer can say where to save the table

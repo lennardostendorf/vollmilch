@@ -179,6 +179,8 @@ def load_config(path: str | Path) -> Config:
     if cfg["embedding"]["stat"] not in fs:
         log.warning("embedding.stat %s is not in features.stats %s; using %s", cfg["embedding"]["stat"], fs, fs[0])
         cfg["embedding"]["stat"] = fs[0]
+    if not isinstance(cfg["transform"].get("background_subtracted", False), bool):
+        raise ValueError(f"transform.background_subtracted must be true or false (is {cfg['transform']['background_subtracted']!r})")
     cfg["embedding"]["leiden_resolution"] = leiden_resolutions(cfg["embedding"].get("leiden_resolution"))
     rep = [s for s in cfg["report"]["stats"] if s in fs] or fs[:1]
     if rep != cfg["report"]["stats"]:
