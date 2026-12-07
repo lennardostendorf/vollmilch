@@ -742,7 +742,11 @@ function setupUI() {
   $("heatBy").innerHTML = `<option value="pop">Population (deepest gate)</option>` + Object.keys(cats).filter(k => k !== "image").map(k => `<option value="cat:${esc(k)}">${esc(k)}</option>`).join("");
   const mg = [...new Set(M.columns.filter(c => c.group.startsWith("Markers")).map(c => c.group))];
   $("heatGrp").innerHTML = mg.map(g => `<option>${esc(g)}</option>`).join("");
-  const firstLeiden = Object.keys(cats).find(k => k.startsWith("leiden")); if (firstLeiden) $("heatBy").value = "cat:" + firstLeiden;
+  // default: the uncorrected Leiden column whose resolution is closest to 1 ("leiden 1.0 all"), else any Leiden column
+  const leidenKeys = Object.keys(cats).filter(k => k.startsWith("leiden"));
+  const resOf = k => { const m = /^leiden (?:harmony )?([0-9.eE+-]+) /.exec(k); return m ? Math.abs(Math.log(parseFloat(m[1]) || 1)) : 99; };
+  const firstLeiden = [...leidenKeys].sort((a, b) => (a.startsWith("leiden harmony") - b.startsWith("leiden harmony")) || (resOf(a) - resOf(b)))[0];
+  if (firstLeiden) $("heatBy").value = "cat:" + firstLeiden;
   $("heatBy").onchange = renderHeat; $("heatGrp").onchange = renderHeat;
   $("bRandom").onclick = () => { const rows = []; for (let i = 0; i < N; i++) if (visible[i]) rows.push(i); const pn = S.parent ? popById(S.parent).name : "all cells"; showCells(rows, `Random cells of ${pn}`); };
   for (const id of ["outSel", "tileSel", "gamma", "spotChk"]) $(id).addEventListener("input", renderGallery);

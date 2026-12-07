@@ -22,6 +22,8 @@ vollmilch --version
 
 or as a standalone command with [uv](https://docs.astral.sh/uv/): `uv tool install --python 3.12 "vollmilch[all] @ git+https://github.com/lennardostendorf/vollmilch"`.
 
+The SpatialData export (`vollmilch to_spatialdata`) needs the extra `spatial` (Python 3.12, a large dask/geopandas stack, so not part of `all`): `pip install "vollmilch[all,spatial] @ git+https://github.com/lennardostendorf/vollmilch"`.
+
 ## Quick start
 
 Make a project folder with your images in a `data` subfolder, and run every command from the project folder:
@@ -59,7 +61,7 @@ vollmilch report config.yaml                    # -> vollmilch_out/report.html
 vollmilch export config.yaml report_gates.json  # -> vollmilch_out/export/report_gates/
 ```
 
-`vollmilch run config.yaml` does segment + embed + report in one go. `vollmilch to_seurat config.yaml` exports the cells to Seurat, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below).
+`vollmilch run config.yaml` does segment + embed + report in one go. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spatialdata config.yaml` to SpatialData, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below).
 
 To try it without your own data, on a synthetic slide with two biopsies (the report ends up in `demo_out/report.html`):
 
@@ -155,13 +157,15 @@ New cofactors need `vollmilch embed` and `vollmilch report`, not a new segmentat
 
 `vollmilch embed` z-scores the chosen markers (optionally plus morphology), runs PCA, then neighbours → UMAP → Leiden twice: on the PCA and on the Harmony-corrected PCA (`embedding.batch_key`: `sample` or any `samples_table` column). Above `max_cells`, UMAP runs on a random subset and Leiden labels are transferred to all cells by kNN.
 
+Leiden runs once per resolution in `embedding.leiden_resolution`: one number or a list, e.g. `[0.5, 1.0, 2.0]` (or `vollmilch embed config.yaml --resolutions 0.5,1,2` for one run). Each gives its own column, `leiden_<res>` and `leiden_harmony_<res>` (`leiden_0.5`, `leiden_harmony_2.0`, …), also with a single resolution. Neighbours and UMAP are computed once, so extra resolutions cost little. Embeddings made by earlier versions (`leiden`, `leiden_harmony`) are read as `leiden_<their resolution>`.
+
 Re-embed a gated population (e.g. only immune cells, with immune markers):
 
 ```bash
 vollmilch embed config.yaml --gates gates.json --population Immune --markers CD3,CD4,CD8,CD20,CD68 --report
 ```
 
-Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …) and as `leiden <name>` colour/heatmap options.
+Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …), and each resolution as a colour/heatmap option: `leiden 1.0 all`, `leiden harmony 0.5 Immune`, … The heatmap starts with the uncorrected resolution closest to 1.
 
 ## Viewer
 
@@ -191,7 +195,7 @@ vollmilch to_seurat config.yaml --gates gates.json   # -> vollmilch_out/seurat/s
 
 writes a [Seurat](https://satijalab.org/seurat/) object if R with Seurat (v5) is installed, otherwise the files to build one (`Rscript make_seurat.R` in that folder, or `Read10X()` by hand):
 - assay `Protein` (`--assay`): `counts` = raw per-cell intensities, `data` = `asinh(intensity / cofactor)` with vollmilch's cofactors. Values: `embedding.compartment` and `embedding.stat`, or `--compartment` / `--stat`.
-- metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters, and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
+- metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_<res>_<embedding>`, `leiden_harmony_<res>_<embedding>`), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
 - reductions: every UMAP (`umap_all`, `umap_all_harmony`, …; cells outside a subsampled embedding are `NA`) and `spatial` (x and −y in µm, so `DimPlot(obj, reduction = "spatial")` shows the tissue as in the image).
 
 The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes.tsv.gz`), plus `asinh.mtx.gz`, `metadata.csv.gz` and `reduction_*.csv.gz`. Zeros are not stored, so background-subtracted data stays small.
@@ -216,6 +220,37 @@ The viewer shows the cluster map of each sample (tick to show, click to highligh
 
 The model is saved (`model.npz`) and reused, so samples added later get the same clusters; `--refit` trains a new one. Rare cell types may need a higher `pixels.resolution` to get a cluster of their own. On a 2,000 × 2,000 px, 33-channel MELC field, training took 14 s and labelling 6 s on a laptop CPU. For whole slides, `pixels.bin: 2` or `4` labels blocks of 2 × 2 or 4 × 4 pixels. torch is used on a GPU (CUDA or Apple MPS) when installed.
 
+## To SpatialData
+
+```bash
+vollmilch to_spatialdata config.yaml --gates gates.json   # -> vollmilch_out/spatialdata.zarr
+```
+
+writes a [SpatialData](https://spatialdata.scverse.org) store for scverse tools (squidpy, spatialdata-plot, napari-spatialdata). Install with the `spatial` extra (see Install).
+- table `cells` (AnnData): `X` = raw intensities, `layers["asinh"]` with vollmilch's cofactors (`var["cofactor"]`); `obs` = the same columns as the Seurat metadata (sample, position, morphology, `leiden_<res>_<embedding>`, populations and gates), `obsm["spatial"]` (x/y in µm) and `obsm["X_umap_<embedding>[_harmony]"]`. The table annotates the cell masks (`region` = `<sample>_cells`, `object_id` = label value), so masks can be coloured by any column. Names must be plain in SpatialData: a gate `CD3+` becomes `gate_CD3pos`.
+- labels `<sample>_cells` and `<sample>_nuclei`: the masks, placed at the sample's position in its image.
+- shapes `<image>_regions`: the region outlines.
+- coordinate systems: one per source image, named after it, in µm. Separate slides (several qptiffs, ROIs) are not overlaid.
+
+Images (`--images`):
+
+| | |
+|---|---|
+| `link` (default) | No pixels are copied. The store records the source; `vollmilch.read_spatialdata()` opens the store and attaches every image lazily from the original files, aligned with the masks. They are found relative to the store first, so a project folder moved as a whole keeps working, else by their absolute path. `spatialdata.read_zarr()` alone opens the store without images. |
+| `crops` | Each sample's bounding box is copied into the store (`<sample>_image`): small for TMA cores and biopsies. `read_spatialdata()` still adds the whole linked images. |
+| `full` | Whole images, as multiscale pyramids: the store is self-contained, but holds a full copy of every slide. |
+| `none` | No pixels and no image paths recorded. |
+
+```python
+import vollmilch, spatialdata_plot  # noqa: F401  (spatialdata-plot adds .pl)
+sdata = vollmilch.read_spatialdata("vollmilch_out/spatialdata.zarr")
+(sdata.pl.render_images("slide", channel="DAPI")
+      .pl.render_labels("Biopsy_A_cells", color="leiden_1.0_all", table_name="cells")
+      .pl.show(coordinate_systems="slide"))
+```
+
+`--samples`, `--compartment` and `--stat` work as for `to_seurat`; `--overwrite` replaces an existing store, `-o` writes elsewhere.
+
 ## Output layout
 
 ```
@@ -229,6 +264,7 @@ vollmilch_out/
   report.html
   export/<gates>/  <image>_cells.geojson  classes.csv  population_counts.csv  <image>_spots.geojson
   seurat/  seurat.rds  make_seurat.R  matrix.mtx.gz  features.tsv.gz  barcodes.tsv.gz  asinh.mtx.gz  ...
+  spatialdata.zarr/             (to_spatialdata)
   pixels/  pixels.html  model.npz  clusters.csv  abundance.csv  neighbors.csv  labels/<sample>.tif|png
   vollmilch.log
 ```

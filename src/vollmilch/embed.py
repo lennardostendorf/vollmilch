@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 
 import numpy as np
 import pandas as pd
+
+from .config import leiden_resolutions, res_label
 
 log = logging.getLogger("vollmilch")
 
@@ -63,7 +66,21 @@ def feature_matrix(df, cfg, markers=None):
     return X.astype(np.float32), names
 
 
-def _umap_leiden(ad, rep, key, cfg):
+LEIDEN_RE = re.compile(r"^leiden(_harmony)?_(.+)$")
+
+
+def leiden_columns(e) -> list[tuple[str, str, bool]]:
+    """Leiden columns of an embedding table: [(column, resolution label, harmony)] in table order."""
+    out = []
+    for c in e.columns:
+        m = LEIDEN_RE.match(c)
+        if m:
+            out.append((c, m.group(2), bool(m.group(1))))
+    return out
+
+
+def _umap_leiden(ad, rep, key, cfg, resolutions):
+    """Neighbours and UMAP once, then Leiden for each resolution -> (umap, {res label: labels})."""
     import scanpy as sc
 
     ec = cfg["embedding"]
@@ -72,26 +89,48 @@ def _umap_leiden(ad, rep, key, cfg):
     sc.pp.neighbors(ad, use_rep=rep, n_neighbors=ec.get("n_neighbors", 15), random_state=seed, key_added=key)
     sc.tl.umap(ad, neighbors_key=key, random_state=seed)
     umap = ad.obsm["X_umap"].copy()
-    kw = dict(resolution=ec.get("leiden_resolution", 1.0), neighbors_key=key, key_added=f"leiden_{key}", random_state=seed)
-    try:
-        sc.tl.leiden(ad, flavor="igraph", n_iterations=2, directed=False, **kw)
-    except TypeError:  # older scanpy
-        sc.tl.leiden(ad, **kw)
-    log.info("  %s: neighbours, UMAP and Leiden in %.0f s (%d clusters)", key, time.time() - t,
-             ad.obs[f"leiden_{key}"].nunique())
-    return umap, ad.obs[f"leiden_{key}"].astype(int).to_numpy()
+    labels = {}
+    for r in resolutions:
+        k = f"leiden_{key}_{res_label(r)}"
+        kw = dict(resolution=float(r), neighbors_key=key, key_added=k, random_state=seed)
+        try:
+            sc.tl.leiden(ad, flavor="igraph", n_iterations=2, directed=False, **kw)
+        except TypeError:  # older scanpy
+            sc.tl.leiden(ad, **kw)
+        labels[res_label(r)] = ad.obs[k].astype(int).to_numpy()
+    log.info("  %s: neighbours, UMAP and Leiden in %.0f s (%s)", key, time.time() - t,
+             ", ".join(f"resolution {r}: {v.max() + 1} clusters" for r, v in labels.items()))
+    return umap, labels
 
 
-def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_key="config"):
+def _transfer(pcs, sub, rest, labels: dict, k=15) -> dict:
+    """Labels of the embedded subset -> the other cells: majority of the k nearest embedded cells in
+    PCA space (as KNeighborsClassifier; ties go to the smallest label). One neighbour search for all
+    resolutions."""
+    from sklearn.neighbors import NearestNeighbors
+
+    nn = NearestNeighbors(n_neighbors=min(k, len(sub))).fit(pcs[sub])
+    out = {r: np.empty(len(rest), int) for r in labels}
+    for i in range(0, len(rest), 200000):
+        idx = nn.kneighbors(pcs[rest[i:i + 200000]], return_distance=False)
+        for r, lab in labels.items():
+            nb = lab[idx]
+            votes = np.zeros((len(nb), int(lab.max()) + 1), np.int32)
+            np.add.at(votes, (np.repeat(np.arange(len(nb)), nb.shape[1]), nb.ravel()), 1)
+            out[r][i:i + len(nb)] = votes.argmax(1)
+    return out
+
+
+def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_key="config", resolutions=None):
     try:
         import anndata as ad_mod
         import scanpy as sc
     except ImportError as e:
         raise ImportError("embedding needs scanpy: pip install 'vollmilch[embed]'") from e
-    from sklearn.neighbors import KNeighborsClassifier
 
     ec = cfg["embedding"]
     seed = ec.get("seed", 0)
+    resolutions = leiden_resolutions(ec.get("leiden_resolution") if resolutions is None else resolutions)
     bk = ec.get("batch_key") if batch_key == "config" else batch_key
     X, feat_names = feature_matrix(df, cfg, markers)
     n = len(df)
@@ -139,29 +178,32 @@ def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_
             variants.append(("harmony", "X_harmony"))
             log.info("  Harmony on %r (%d batches) in %.0f s", bk, len(set(batches)), time.time() - t)
 
+    rest = np.flatnonzero(~in_emb)
+    leiden_cols = []
     for key, rep in variants:
-        umap, leiden = _umap_leiden(ad, rep, key, cfg)
+        umap, labels = _umap_leiden(ad, rep, key, cfg, resolutions)
         u = np.full((n, 2), np.nan, np.float32)
         u[sub] = umap
-        lab = np.zeros(n, int)
-        lab[sub] = leiden
-        if len(sub) < n:
-            clf = KNeighborsClassifier(n_neighbors=15).fit(pcs_all[sub], leiden)
-            rest = np.flatnonzero(~in_emb)
-            for i in range(0, len(rest), 200000):
-                part = rest[i:i + 200000]
-                lab[part] = clf.predict(pcs_all[part])
+        moved = _transfer(pcs_all, sub, rest, labels) if len(rest) else {}
         sfx = "" if key == "pca" else "_harmony"
         res[f"umap{sfx}_1"] = u[:, 0]
         res[f"umap{sfx}_2"] = u[:, 1]
-        res[f"leiden{sfx}"] = lab
+        for r, lab_sub in labels.items():
+            lab = np.zeros(n, int)
+            lab[sub] = lab_sub
+            if len(rest):
+                lab[rest] = moved[r]
+            res[f"leiden{sfx}_{r}"] = lab
+            leiden_cols.append(f"leiden{sfx}_{r}")
 
     outd = cfg.out / "embeddings"
     outd.mkdir(parents=True, exist_ok=True)
     res.to_parquet(outd / f"{name}.parquet", index=False)
     meta = {"name": name, "n_cells": n, "n_embedded": int(len(sub)), "features": feat_names,
             "batch_key": bk if len(variants) > 1 else None, "n_pcs": k,
-            "params": {kk: ec.get(kk) for kk in ("n_neighbors", "leiden_resolution", "seed", "compartment", "stat")}}
+            "leiden_columns": leiden_cols,
+            "params": {**{kk: ec.get(kk) for kk in ("n_neighbors", "seed", "compartment", "stat")},
+                       "leiden_resolution": resolutions}}
     (outd / f"{name}.json").write_text(json.dumps(meta, indent=1))
     log.info("embedding '%s' written", name)
     return res

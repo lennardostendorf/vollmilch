@@ -84,6 +84,32 @@ def read_cofactor_table(path) -> dict[str, float]:
     return out
 
 
+def leiden_resolutions(value) -> list[float]:
+    """embedding.leiden_resolution: one number or a list -> list of distinct positive floats."""
+    vals = value if isinstance(value, (list, tuple)) else [1.0 if value is None else value]
+    out = []
+    for v in vals:
+        if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+            raise ValueError(f"embedding.leiden_resolution: {v!r} is not a number")
+        try:
+            f = float(v)
+        except ValueError:
+            raise ValueError(f"embedding.leiden_resolution: {v!r} is not a number") from None
+        if not f > 0 or f != f or f == float("inf"):
+            raise ValueError(f"embedding.leiden_resolution must be > 0 (is {v!r})")
+        if f in out:
+            raise ValueError(f"embedding.leiden_resolution: {res_label(f)} listed twice")
+        out.append(f)
+    if not out:
+        raise ValueError("embedding.leiden_resolution is empty")
+    return out
+
+
+def res_label(r) -> str:
+    """Resolution as used in column names: 1 -> '1.0', 0.5 -> '0.5'."""
+    return str(float(r))
+
+
 def require_cofactors(cfg: Config) -> None:
     """Raise if transform.cofactors names a file that does not exist: the asinh transform (embedding,
     gating viewer, gate export, Seurat) would silently use transform.cofactor for every marker."""
@@ -153,6 +179,7 @@ def load_config(path: str | Path) -> Config:
     if cfg["embedding"]["stat"] not in fs:
         log.warning("embedding.stat %s is not in features.stats %s; using %s", cfg["embedding"]["stat"], fs, fs[0])
         cfg["embedding"]["stat"] = fs[0]
+    cfg["embedding"]["leiden_resolution"] = leiden_resolutions(cfg["embedding"].get("leiden_resolution"))
     rep = [s for s in cfg["report"]["stats"] if s in fs] or fs[:1]
     if rep != cfg["report"]["stats"]:
         log.warning("report.stats %s: only statistics in features.stats %s can be shown; using %s",
