@@ -29,8 +29,10 @@ regions:
   # Regions without a file (png_folder images without a mask) are analysed as a whole.
 
 # Optional table with one row per sample (column 'sample' plus anything else, e.g. batch,
-# patient, condition). Columns become colour-by options and can be the Harmony batch key.
-# samples_table: data/samples.csv
+# patient, condition). Columns become colour-by options, can be Harmony batch keys and are
+# carried into every export. `vollmilch samples config.yaml --columns condition,patient`
+# writes or extends it (one row per sample found).
+# samples_table: samples.csv
 
 # ---------------------------------------------------------------- segmentation
 segmentation:
@@ -74,7 +76,10 @@ features:
   compartments: [nucleus, cell] # any of nucleus, cell, cytoplasm (cytoplasm = cell minus nucleus)
   stats: [mean]                 # any of mean, median, max, sd, p1...p99 (e.g. p90). median ignores bright specks and spill-over,
                                 # but is 0 in background-subtracted images (e.g. MELC) unless over half of a
-                                # cell's pixels are stained: keep mean there
+                                # cell's pixels are stained: keep mean there. pos (share of pixels > 0) is always extracted
+  positive_fraction: 0.1        # "n positive" per cell and nucleus counts the embedding markers present: with
+                                # transform.background_subtracted, at least this share of the pixels > 0 ...
+  positive_asinh: 1.0           # ... otherwise asinh(value / cofactor) >= this (value: embedding.stat)
   nuclear_texture: true         # DAPI texture/heterogeneity per nucleus
 
 # ---------------------------------------------------------------- spots
@@ -110,7 +115,8 @@ embedding:
   compartment: cell
   stat: mean                    # one of features.stats (if not, the first of them is used)
   include_morphology: false     # add nuclear/cell shape features
-  batch_key: sample             # Harmony batch column (sample or a samples_table column); null = no Harmony
+  batch_key: sample             # Harmony batch column (sample or a samples_table column), or a list of them,
+                                # e.g. [patient, run]; null = no Harmony
   n_pcs: 20
   n_neighbors: 15
   leiden_resolution: 1.0         # or a list, e.g. [0.5, 1.0, 2.0]: one leiden_<res> column each

@@ -121,7 +121,7 @@ def cmd_inspect(a):
     cof = cfg["transform"].get("cofactors") or {}
     if cfg["transform"].get("_cofactors_missing"):
         print(f"cofactors   {cfg['transform']['_cofactors_file']} does not exist yet: run `vollmilch cofactors "
-              f"{a.config}` once every sample is segmented (embed, report, export and to_seurat need it)")
+              f"{a.config}` once every sample is segmented (embed, report, export, to_seurat and to_spe need it)")
     elif cof:
         unknown = [m for m in cof if m not in src.channel_names]
         f = cfg["transform"].get("_cofactors_file")
@@ -129,6 +129,54 @@ def cmd_inspect(a):
         if unknown:
             print(f"WARNING: cofactors for markers that are not channels (check spelling and case): {', '.join(unknown)}")
     src.close()
+    from .pipeline import load_samples_table, samples_table_issues
+
+    st = load_samples_table(cfg)
+    if st is None:
+        print("table       no samples table (`vollmilch samples config.yaml --columns condition,...` writes one)")
+    else:
+        print(f"table       {cfg['samples_table']}: {len(st)} rows, columns {', '.join(st.columns)}")
+        for msg in samples_table_issues(cfg, [r.sample for r in regs]):
+            print(f"WARNING: samples table: {msg}")
+
+
+def set_samples_table(config_path: Path, rel: str) -> None:
+    """Point the config at the samples table, keeping its comments."""
+    from .wizard import set_value
+
+    txt = config_path.read_text(encoding="utf-8")
+    try:
+        txt = set_value(txt, "samples_table", rel)
+    except RuntimeError:  # a hand-written config without the (commented) key
+        txt = f"samples_table: {rel}\n" + txt
+    config_path.write_text(txt, encoding="utf-8")
+
+
+def cmd_samples(a):
+    from .pipeline import samples_table_issues, update_samples_table
+    from .regions import get_regions
+    from .sources import open_source
+
+    cfg = _cfg(a.config)
+    src = open_source(cfg)
+    try:
+        samples = [r.sample for r in get_regions(cfg, src)]
+    finally:
+        src.close()
+    path = Path(cfg["samples_table"]) if cfg.get("samples_table") else Path(a.config).resolve().parent / "samples.csv"
+    try:
+        rows, cols = update_samples_table(path, samples, [c for c in (a.columns or "").split(",") if c.strip()])
+    except ValueError as e:
+        sys.exit(f"vollmilch: {e}")
+    if not cfg.get("samples_table"):
+        set_samples_table(Path(a.config), "samples.csv")
+        print(f"{a.config}: samples_table: samples.csv")
+    print(f"{path}: {len(samples)} sample(s)" + (f"; added rows {', '.join(rows)}" if rows else "")
+          + (f"; added columns {', '.join(cols)}" if cols else ""))
+    for msg in samples_table_issues(_cfg(a.config), samples):
+        print(f"  {msg}")
+    print("  Fill in the columns (one value per sample); they become colour options in the report, can be "
+          "Harmony batch keys (embedding.batch_key) and are carried into every export.")
 
 
 def cmd_segment(a):
@@ -160,7 +208,7 @@ def cmd_pixels(a):
 
 def cmd_embed(a):
     from .embed import run_embedding
-    from .gating import evaluate_gates, load_embeddings, load_gates, viewer_features
+    from .gating import apply_gates, load_gates
     from .pipeline import load_cells, setup_logging
     from .regions import safe_name
 
@@ -171,8 +219,7 @@ def cmd_embed(a):
     if a.population:
         if not a.gates:
             sys.exit("--population needs --gates")
-        vals, _, _ = viewer_features(df, cfg, load_embeddings(cfg))
-        member, pops, _ = evaluate_gates(vals, load_gates(a.gates))
+        _, _, member, pops, _ = apply_gates(cfg, df, load_gates(a.gates))
         sel = [p for p in pops if p["name"] == a.population]
         if not sel:
             sys.exit(f"population {a.population!r} not found; available: {[p['name'] for p in pops]}")
@@ -227,6 +274,16 @@ def cmd_to_seurat(a):
                     assay=a.assay, samples=a.samples.split(",") if a.samples else None, rds=not a.no_rds))
 
 
+def cmd_to_spe(a):
+    from .pipeline import setup_logging
+    from .spe import to_spe
+
+    cfg = _cfg(a.config, cofactors=True)
+    setup_logging(cfg.out, a.verbose)
+    print(to_spe(cfg, out_dir=a.output, gates_path=a.gates, compartment=a.compartment, stat=a.stat,
+                 samples=a.samples.split(",") if a.samples else None, rds=not a.no_rds))
+
+
 def cmd_to_spatialdata(a):
     from .pipeline import setup_logging
     from .spatial import to_spatialdata
@@ -278,6 +335,10 @@ def main(argv=None):
 
     s = add("inspect", cmd_inspect, "show channels, pixel size and samples; check the config")
     s.add_argument("--area", action="store_true", help="also compute region areas")
+
+    s = add("samples", cmd_samples, "write or extend the samples table (samples.csv next to the config): one row per "
+            "sample, columns for the experimental design (condition, patient, ...)")
+    s.add_argument("--columns", help="comma-separated columns to add, e.g. condition,patient,run")
 
     s = add("segment", cmd_segment, "segment every sample and extract features + thumbnails (resumable)")
     s.add_argument("--samples", help="comma-separated sample names")
@@ -333,6 +394,15 @@ def main(argv=None):
     s.add_argument("--samples")
     s.add_argument("--no-rds", action="store_true", help="only write the files, do not run R")
     s.add_argument("-o", "--output", help="output folder (default: <output>/seurat)")
+
+    s = add("to_spe", cmd_to_spe, "Bioconductor SpatialExperiment (spe.rds, if R with SpatialExperiment is installed) "
+            "or the matrix files to build one")
+    s.add_argument("--gates", help="gates JSON: adds population, population_path and gate_<name> to colData")
+    s.add_argument("--compartment", help="default: embedding.compartment")
+    s.add_argument("--stat", help="default: embedding.stat (must be in features.stats)")
+    s.add_argument("--samples")
+    s.add_argument("--no-rds", action="store_true", help="only write the files, do not run R")
+    s.add_argument("-o", "--output", help="output folder (default: <output>/spe)")
 
     s = add("to_spatialdata", cmd_to_spatialdata, "scverse SpatialData store (.zarr): cell table, masks, region outlines, "
             "and the images linked or copied (needs vollmilch[spatial])")

@@ -12,7 +12,7 @@ import pandas as pd
 from scipy import ndimage as ndi
 
 from .embed import marker_names
-from .gating import evaluate_gates, load_embeddings, load_gates, population_path, viewer_features
+from .gating import apply_gates, load_embeddings, load_gates, population_path
 from .pipeline import load_cells, read_labels, sample_meta
 
 log = logging.getLogger("vollmilch")
@@ -83,8 +83,7 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
     gates = load_gates(gates_path)
     df = load_cells(cfg, samples)
     embs = load_embeddings(cfg)
-    vals, desc, _ = viewer_features(df, cfg, embs)
-    member, pops, best = evaluate_gates(vals, gates)
+    _, _, member, pops, best = apply_gates(cfg, df, gates, embs)
     out_dir = Path(out_dir) if out_dir else cfg.out / "export" / Path(gates_path).stem
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -124,9 +123,10 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
     # measurements
     meas_cols = []
     if measurements in ("markers", "all"):
+        stats = set(cfg["features"]["stats"])  # not `pos`, extracted for the positive-marker count, unless listed
         for m in marker_names(df):
             for c in df.columns:
-                if c.startswith(f"{m}:") and c.count(":") == 2:
+                if c.startswith(f"{m}:") and c.count(":") == 2 and c.split(":")[2] in stats:
                     meas_cols.append((c, f"{m}: {c.split(':')[1]} {c.split(':')[2]}"))
         meas_cols += [(c, f"{c.split(':')[1]} spots: {c.split(':')[2]}") for c in df.columns
                       if c.startswith("spots:") and c.count(":") == 2]

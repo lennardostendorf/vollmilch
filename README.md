@@ -30,8 +30,9 @@ Make a project folder with your images in a `data` subfolder, and run every comm
 
 ```
 my_project/
-  data/            images, plus QuPath region outlines and an optional samples.csv
+  data/            images, plus QuPath region outlines
   config.yaml      settings, written by vollmilch init and then edited
+  samples.csv      optional: one row per sample with condition, patient, ... (experimental design)
   vollmilch_out/   all results, created by vollmilch
 ```
 
@@ -43,9 +44,10 @@ my_project/
 4. the segmentation mode (`nuclei`, `expand`, `cells`, or `grid` for squares instead of cells; for `cells` the membrane channels, for `grid` the square size) and where markers are measured (nucleus + cell, cell, nucleus, or also the cytoplasm),
 5. channels to leave out (Blank, Empty, autofluorescence are pre-ticked), spot channels, and thumbnail channels,
 6. the asinh cofactor: one value for all markers (a value suggested from the image's pixels is offered, with typical values for other data), or per-marker values from `vollmilch cofactors` (see Cofactors),
-7. with a `samples.csv` next to the images that has columns besides `sample`: the Harmony batch column (or none).
+7. the experimental design, if there is no `samples.csv` yet: the columns to describe the samples (e.g. `condition, patient, run`); it then writes `samples.csv` next to the config, one row per sample found, for you to fill in,
+8. with a samples table: the Harmony batch columns (`sample`, any of its columns, several, or none).
 
-Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` ticks all or none, Enter confirms (on Windows: type the numbers). Everything else keeps the defaults in the file, with comments to change them later; a `samples.csv` next to the images is used automatically and the nuclear stain is left out of the UMAP. At the end it lists the samples it found. `vollmilch init --mute` writes the plain template instead, to edit by hand (also what happens when input is not a terminal). Relative paths in the config count from the config file. `vollmilch inspect` then checks that the images, channels and regions are found, before anything long runs.
+Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` ticks all or none, Enter confirms (on Windows: type the numbers). Everything else keeps the defaults in the file, with comments to change them later; a `samples.csv` next to the config or the images is used automatically and the nuclear stain is left out of the UMAP. At the end it lists the samples it found. `vollmilch init --mute` writes the plain template instead, to edit by hand (also what happens when input is not a terminal). Relative paths in the config count from the config file. `vollmilch inspect` then checks that the images, channels and regions are found, before anything long runs.
 
 **MELC data:** answer the pixel-size question with 0.325 µm/px if the files carry none, and measure markers in the whole cell. PNG exports: one PNG per marker, file name = marker name, each field of view in its own folder `data/<fov>/<marker>.png`.
 
@@ -53,6 +55,7 @@ Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` tic
 cd my_project
 vollmilch init                                  # questions; or --mute [--type qptiff|ome_tiff|ome_zarr|png_folder]
 vollmilch inspect config.yaml                   # channels, pixel size, samples; checks channel names
+vollmilch samples config.yaml --columns condition,patient   # optional: samples.csv for the experimental design
 vollmilch segment config.yaml                   # resumable; --samples A,B  --force  --reuse-segmentation
 vollmilch cofactors config.yaml                 # optional: tune asinh cofactors -> vollmilch_out/cofactors/cofactors.html
 vollmilch embed config.yaml
@@ -61,7 +64,7 @@ vollmilch report config.yaml                    # -> vollmilch_out/report.html
 vollmilch export config.yaml report_gates.json  # -> vollmilch_out/export/report_gates/
 ```
 
-`vollmilch run config.yaml` does segment + embed + report in one go. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spatialdata config.yaml` to SpatialData, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below). `segmentation.mode: grid` analyses squares of tissue instead of cells (see Segmentation).
+`vollmilch run config.yaml` does segment + embed + report in one go. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spe config.yaml` to a SpatialExperiment, `vollmilch to_spatialdata config.yaml` to SpatialData, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below). `segmentation.mode: grid` analyses squares of tissue instead of cells (see Segmentation).
 
 To try it without your own data, on a synthetic slide with two biopsies (the report ends up in `demo_out/report.html`):
 
@@ -93,7 +96,7 @@ For PNG sources, vollmilch writes `vollmilch_out/images/<image>.ome.tif` (all ch
 
 Cells are kept if their centroid lies inside the region. Pixels outside the region are blanked before segmentation, so neighbouring biopsies don't leak in.
 
-`samples_table` (CSV with a `sample` column plus e.g. `patient`, `condition`, `run`) adds colour-by options and the Harmony batch key.
+**Experimental design.** `samples_table` (CSV with a `sample` column plus e.g. `patient`, `condition`, `run`) describes the samples. Its columns are colour-by options in the viewer, can be Harmony batch keys (`embedding.batch_key`), and are carried into every export (Seurat metadata, SpatialExperiment colData, SpatialData obs). `vollmilch samples config.yaml --columns condition,patient` writes it next to the config, with one row per sample found and the columns empty, and points the config at it. Run it again after adding images or to add a column: new samples and columns are added, filled-in values stay. `vollmilch inspect` reports samples without a row and empty batch-key cells; `embed` stops on empty batch-key cells.
 
 ## Segmentation
 
@@ -129,6 +132,7 @@ segmentation:
 ## Features (`samples/<sample>/cells.parquet`)
 
 - `<marker>:<compartment>:<stat>`: raw intensity (stats `mean`, the default, `median`, `max`, `sd`, or any percentile `p1` … `p99`, e.g. `p90`, `p99`) in `nucleus`, `cell`, `cytoplasm`. The median ignores bright specks and signal spilling in from neighbours: set `features.stats: [median]` (embedding and viewer then use it too). In background-subtracted images (most pixels exactly 0, e.g. MELC), though, a cell's median is 0 unless more than half of its pixels are stained, which loses membrane markers and small stained areas: keep `mean` there.
+- `<marker>:<compartment>:pos`: the share of the object's pixels above 0, always extracted (output from older versions gets it with `vollmilch segment --reuse-segmentation`). Add `pos` to `report.stats` to plot it per marker.
 - `nucleus:*`: area, perimeter, circularity, eccentricity, solidity, axes, aspect ratio; DAPI integrated intensity, CV, gradient, local SD, bright-chromatin fraction
 - `cell:*`: the same shape features, plus nucleus/cell area ratio
 - `x_px, y_px` (image pixels) and `x_um, y_um`
@@ -136,6 +140,8 @@ segmentation:
 - `mode: grid`: `grid_row`, `grid_col`, `cell:area_um2`, `cell:region_fraction`, `cell:tissue_fraction` instead of the shape features
 
 Tables are Parquet (`arrow::read_parquet()` in R). The viewer and the embedding use `asinh(value / cofactor)`, with per-marker cofactors in `transform.cofactors`.
+
+**Positive markers.** The viewer (group *Positive markers*) and the exports (`cell_n_positive`, `nucleus_n_positive`) also count how many markers each cell and nucleus is positive for, e.g. to find cells without any positive marker. Counted are the embedding markers (`embedding.markers` minus `embedding.exclude`, so DAPI only if it is in the embedding). With `transform.background_subtracted: true`, a marker counts when at least `features.positive_fraction` (default 0.1) of the compartment's pixels are above 0; otherwise when `asinh(value / cofactor)` (of `embedding.stat`) is at least `features.positive_asinh` (default 1). The count is computed whenever cells are loaded, so changing the thresholds needs no new segmentation.
 
 ## Spots
 
@@ -160,7 +166,7 @@ transform:
   cofactors: cofactors.csv    # columns marker,cofactor (others ignored); or a mapping {CD3: 20}
 ```
 
-The file may be named in the config before it exists, e.g. right after `vollmilch init`. Until it does, `init`, `inspect`, `segment`, `pixels` and `cofactors` run normally (they don't use cofactors), and `embed`, `report`, `export`, `to_seurat` and `run` stop and say so. Once every sample is segmented, `vollmilch cofactors` saves its suggestions to that file, so the pipeline can go on right away; to change them, save the viewer's table over it. An existing file is never overwritten.
+The file may be named in the config before it exists, e.g. right after `vollmilch init`. Until it does, `init`, `inspect`, `segment`, `pixels` and `cofactors` run normally (they don't use cofactors), and `embed`, `report`, `export`, `to_seurat`, `to_spe` and `run` stop and say so. Once every sample is segmented, `vollmilch cofactors` saves its suggestions to that file, so the pipeline can go on right away; to change them, save the viewer's table over it. An existing file is never overwritten.
 
 Values well below the cofactor stay near-linear and compressed around 0, values above it are log-scaled. The suggestion is computed per sample (▲ on each ridge); the marker suggestion is the median over samples. The rule depends on `transform.background_subtracted` (asked by `vollmilch init`; default `false`):
 
@@ -177,7 +183,7 @@ New cofactors need `vollmilch embed` and `vollmilch report`, not a new segmentat
 
 ## Embedding
 
-`vollmilch embed` z-scores the chosen markers (optionally plus morphology), runs PCA, then neighbours → UMAP → Leiden twice: on the PCA and on the Harmony-corrected PCA (`embedding.batch_key`: `sample` or any `samples_table` column). Above `max_cells`, UMAP runs on a random subset and Leiden labels are transferred to all cells by kNN.
+`vollmilch embed` z-scores the chosen markers (optionally plus morphology), runs PCA, then neighbours → UMAP → Leiden twice: on the PCA and on the Harmony-corrected PCA (`embedding.batch_key`: `sample`, any `samples_table` column, or a list of them, e.g. `[patient, run]`, which Harmony corrects for together; a key with only one value is left out). Above `max_cells`, UMAP runs on a random subset and Leiden labels are transferred to all cells by kNN.
 
 Leiden runs once per resolution in `embedding.leiden_resolution`: one number or a list, e.g. `[0.5, 1.0, 2.0]` (or `vollmilch embed config.yaml --resolutions 0.5,1,2` for one run). Each gives its own column, `leiden_<res>` and `leiden_harmony_<res>` (`leiden_0.5`, `leiden_harmony_2.0`, …), also with a single resolution. Neighbours and UMAP are computed once, so extra resolutions cost little. Embeddings made by earlier versions (`leiden`, `leiden_harmony`) are read as `leiden_<their resolution>`.
 
@@ -187,7 +193,7 @@ Re-embed a gated population (e.g. only immune cells, with immune markers):
 vollmilch embed config.yaml --gates gates.json --population Immune --markers CD3,CD4,CD8,CD20,CD68 --report
 ```
 
-Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …), and each resolution as a colour/heatmap option: `leiden 1.0 all`, `leiden harmony 0.5 Immune`, … The heatmap starts with the uncorrected resolution closest to 1.
+Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …), and each resolution as a colour option: `leiden 1.0 all`, `leiden harmony 0.5 Immune`, …
 
 ## Viewer
 
@@ -195,7 +201,9 @@ Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …), an
 - **Gates**: rectangle (edges dragged onto the plot border are open-ended) or polygon. A new gate is a child of the population being shown. Click a population to show it and gate further inside it (hierarchy, breadcrumb navigation). Gates on UMAP axes only include cells that are part of that embedding.
 - **Cell panel**: hovering over a dot shows that cell's thumbnail, population, the plotted values and the thumbnail-channel intensities in the right panel. Clicking a cell shows its position and *Copy QuPath snippet*: a script that, run in QuPath's script editor with that image open, centres the viewer on the cell (and selects it once the export is imported). *Snap to cells with thumbnails* (on by default) picks the nearest cell that has a stored thumbnail. Hovering a gallery tile does the same.
 - **Cells**: click a point, drag a box, or take random cells of the shown population. The thumbnails show any number of channels, each with its own colour and black/white points, plus nucleus and cell outlines of the centred object.
-- **Tables**: counts and % of parent / % of all per sample (CSV), and mean expression per population or Leiden cluster.
+- **Cluster gates**: *Clusters → gates* (Populations panel) adds one gate per Leiden cluster (or per value of another column, e.g. the sample) inside the population being shown, coloured as in the Leiden colouring. They work like drawn gates: gate inside a cluster, rename it, export it. Running `vollmilch embed` again renumbers the clusters, so `vollmilch export` (and the other exports) warn when gates were made on older clusters.
+- **Merging**: renaming a population to the name of another one with the same parent merges the two. Clusters of one column become one gate with both clusters; drawn gates, also on different axes, and mixtures become one population holding the cells of either (each shape is drawn on its own axes). Gates inside the merged population move into the result.
+- **Tables**: counts and % of parent / % of all per sample (CSV).
 - **Save gates** downloads the JSON. Gates also persist in the browser's storage for that report. *Load gates* applies a JSON from a colleague. `vollmilch report --gates g.json` builds a report that opens with those gates.
 
 Each sample is capped at `report.max_cells_per_sample` cells (random subset, cells with thumbnails first). The viewer's percentages are then estimates; `vollmilch export` always uses every cell.
@@ -240,7 +248,22 @@ writes a [Seurat](https://satijalab.org/seurat/) object if R with Seurat (v5) is
 - metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_<res>_<embedding>`, `leiden_harmony_<res>_<embedding>`), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
 - reductions: every UMAP (`umap_all`, `umap_all_harmony`, …; cells outside a subsampled embedding are `NA`) and `spatial` (x and −y in µm, so `DimPlot(obj, reduction = "spatial")` shows the tissue as in the image).
 
-The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes.tsv.gz`), plus `asinh.mtx.gz`, `metadata.csv.gz` and `reduction_*.csv.gz`. Zeros are not stored, so background-subtracted data stays small.
+The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes.tsv.gz`), plus `asinh.mtx.gz`, `metadata.csv.gz`, `reduction_*.csv.gz`, `markers.csv.gz` (cofactor per marker) and `images.csv.gz` (source image per sample). Zeros are not stored, so background-subtracted data stays small.
+
+## To SpatialExperiment
+
+```bash
+vollmilch to_spe config.yaml --gates gates.json   # -> vollmilch_out/spe/spe.rds
+```
+
+writes a Bioconductor [SpatialExperiment](https://bioconductor.org/packages/SpatialExperiment/) if R with SpatialExperiment is installed, otherwise the same files as for Seurat (`Rscript make_spe.R` in that folder builds it later):
+- assays `counts` = raw per-cell intensities and `asinh` = `asinh(intensity / cofactor)`; `rowData` = compartment, stat and cofactor per marker.
+- `colData`: the same columns as the Seurat metadata (`sample_id` = sample, position in px, morphology, `leiden_<res>_<embedding>`, populations and gates). `colLabels`: populations, else the last Leiden clustering.
+- `spatialCoords`: `x_um`, `y_um` as in the image (y downwards, like QuPath).
+- `reducedDims`: every UMAP (`umap_all`, `umap_all_harmony`, …; `NA` outside a subsampled embedding).
+- no images (`imgData` is for RGB pictures, not 30+ channel stacks): `metadata(spe)$vollmilch$images` lists the source image, region and pixel size of each sample.
+
+`--samples`, `--compartment`, `--stat` and `--no-rds` work as for `to_seurat`.
 
 ## To SpatialData
 
@@ -287,6 +310,7 @@ vollmilch_out/
   report.html
   export/<gates>/  <image>_cells.geojson  classes.csv  population_counts.csv  <image>_spots.geojson
   seurat/  seurat.rds  make_seurat.R  matrix.mtx.gz  features.tsv.gz  barcodes.tsv.gz  asinh.mtx.gz  ...
+  spe/     spe.rds  make_spe.R  (same files as seurat/)
   spatialdata.zarr/             (to_spatialdata)
   pixels/  pixels.html  model.npz  clusters.csv  abundance.csv  neighbors.csv  labels/<sample>.tif|png
   vollmilch.log

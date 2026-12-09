@@ -144,7 +144,7 @@ def test_cofactor_file_not_yet_written(synthetic, capsys):
         require_cofactors(cfg)
     main(["inspect", str(path)])
     assert "cf_later.csv does not exist yet" in capsys.readouterr().out
-    for cmd in (["embed", str(path)], ["report", str(path)], ["to_seurat", str(path)], ["run", str(path)]):
+    for cmd in (["embed", str(path)], ["report", str(path)], ["to_seurat", str(path)], ["to_spe", str(path)], ["run", str(path)]):
         with pytest.raises(SystemExit, match="cf_later.csv does not exist yet"):
             main(cmd)
     # pixel-level suggestions err high: not saved, since a later (cell-level) run would not replace them

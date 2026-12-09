@@ -4,7 +4,9 @@ and multichannel thumbnails.
 Memory: label images stay in memory; channels are read one at a time and all reductions
 stream over blocks of rows, so peak memory is roughly labels + one channel + one block.
 The order statistics (`median`, `max`, `p90`) need a sorted pixel index per
-compartment: more memory and time than `mean` and `sd`."""
+compartment: more memory and time than `mean` and `sd`. `pos`, the share of the object's
+pixels above 0, is always extracted: in background-subtracted images it says whether a marker
+is present (see embed.positive_counts)."""
 from __future__ import annotations
 
 import logging
@@ -16,7 +18,7 @@ from scipy import ndimage as ndi
 log = logging.getLogger("vollmilch")
 
 BLOCK = 1024
-STATS = ("median", "mean", "max", "p90", "sd")
+STATS = ("median", "mean", "max", "p90", "sd", "pos")
 ORDER_STATS = ("median", "max", "p90")  # need the pixels of each object sorted; so does any pNN
 
 
@@ -323,6 +325,7 @@ def extract_features(source, region, nuc, cell, cfg, rng=None, grid=None):
             thumbs["imgs"][ch] = _bin_crops(_thumb_crops(img, t_centers, half), t_bin)
         need_sd = "sd" in stats or (ch == nuc_ch and texture)
         sums = {c: np.zeros(n + 1) for c in comps}
+        npos = {c: np.zeros(n + 1) for c in comps} if ch in chans else {}
         sq = {c: np.zeros(n + 1) for c in comps} if need_sd else {}
         tex = np.zeros((2, n + 1)) if (ch == nuc_ch and texture) else None
         if tex is not None:
@@ -332,6 +335,8 @@ def extract_features(source, region, nuc, cell, cfg, rng=None, grid=None):
             for c in comps:
                 lb = comp_block(c, a, b).ravel()
                 sums[c] += _bc(lb, n, v)
+                if c in npos:
+                    npos[c] += _bc(lb[v > 0], n)
                 if need_sd and c in sq:
                     sq[c] += _bc(lb, n, v * v)
             if tex is not None:
@@ -351,7 +356,10 @@ def extract_features(source, region, nuc, cell, cfg, rng=None, grid=None):
                 for c in comps:
                     m = sums[c] / counts[c]
                     os_ = sorted_idx[c].order_stats(img.ravel(), order) if order else {}
+                    newcols[f"{ch}:{c}:pos"] = (npos[c] / counts[c])[1:]
                     for st in stats:
+                        if st == "pos":
+                            continue
                         if st == "mean":
                             r = m[1:]
                         elif st == "sd":

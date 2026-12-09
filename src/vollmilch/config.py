@@ -202,8 +202,12 @@ def load_config(path: str | Path) -> Config:
         if c not in ("nucleus", "cell", "cytoplasm"):
             raise ValueError(f"unknown compartment {c}")
     for s in cfg["features"]["stats"]:
-        if s not in ("median", "mean", "max", "sd") and not re.fullmatch(r"p[1-9][0-9]?", str(s)):
-            raise ValueError(f"unknown stat {s} (mean, median, max, sd or a percentile p1 ... p99, e.g. p90)")
+        if s not in ("median", "mean", "max", "sd", "pos") and not re.fullmatch(r"p[1-9][0-9]?", str(s)):
+            raise ValueError(f"unknown stat {s} (mean, median, max, sd, pos or a percentile p1 ... p99, e.g. p90)")
+    for k, lo, hi in (("positive_fraction", 0, 1), ("positive_asinh", 0, float("inf"))):
+        v = cfg["features"].get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            raise ValueError(f"features.{k} must be a number from {lo} to {hi} (is {v!r})")
     # embedding and report can only use extracted statistics. A config from `vollmilch init` lists
     # every key, so a changed features.stats (e.g. [median]) usually leaves embedding.stat: mean
     # behind: use the first of features.stats instead and say so, rather than refuse the config.
@@ -216,6 +220,7 @@ def load_config(path: str | Path) -> Config:
     if not isinstance(cfg["transform"].get("background_subtracted", False), bool):
         raise ValueError(f"transform.background_subtracted must be true or false (is {cfg['transform']['background_subtracted']!r})")
     cfg["embedding"]["leiden_resolution"] = leiden_resolutions(cfg["embedding"].get("leiden_resolution"))
+    batch_keys(cfg)  # validates embedding.batch_key
     rep = [s for s in cfg["report"]["stats"] if s in fs] or fs[:1]
     if rep != cfg["report"]["stats"]:
         log.warning("report.stats %s: only statistics in features.stats %s can be shown; using %s",
@@ -241,3 +246,17 @@ def load_config(path: str | Path) -> Config:
     if px["bin"] not in (1, 2, 4, 8):
         raise ValueError(f"pixels.bin must be 1, 2, 4 or 8 (is {px['bin']})")
     return cfg
+
+
+def batch_keys(cfg) -> list[str]:
+    """embedding.batch_key as a list of columns (empty: no Harmony). A column name or a list of them,
+    e.g. [patient, run]: Harmony then corrects for all of them."""
+    bk = cfg["embedding"].get("batch_key")
+    if bk is None:
+        return []
+    keys = [bk] if isinstance(bk, str) else bk
+    if not isinstance(keys, list) or not all(isinstance(k, str) and k.strip() for k in keys):
+        raise ValueError(f"embedding.batch_key must be a column name, a list of them or null (is {bk!r})")
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"embedding.batch_key lists a column twice: {bk!r}")
+    return [k.strip() for k in keys]

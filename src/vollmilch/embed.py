@@ -9,7 +9,7 @@ import time
 import numpy as np
 import pandas as pd
 
-from .config import leiden_resolutions, res_label
+from .config import batch_keys, leiden_resolutions, res_label
 
 log = logging.getLogger("vollmilch")
 
@@ -44,6 +44,42 @@ def embedding_markers(df, cfg, markers=None):
         raise KeyError(f"embedding features not in the cell table: {miss}. If the samples were segmented with other "
                        "features.stats, run `vollmilch segment --reuse-segmentation` (keeps the masks)")
     return ms, cols
+
+
+def positive_counts(df, cfg) -> dict[str, np.ndarray]:
+    """Number of positive markers per object and compartment: {'cell:n_positive': ..., 'nucleus:n_positive': ...}
+    (NaN where the compartment is missing, e.g. cells without nucleus). Markers: embedding.markers minus
+    embedding.exclude. Positive: with transform.background_subtracted, at least features.positive_fraction
+    of the compartment's pixels > 0 (stat `pos`); otherwise asinh(embedding.stat / cofactor) >=
+    features.positive_asinh. Computed when used, so changing the thresholds needs no new segmentation."""
+    ec, fc = cfg["embedding"], cfg["features"]
+    names = marker_names(df)
+    ms = names if ec["markers"] in ("all", None) else [m for m in ec["markers"] if m in names]
+    ms = [m for m in ms if m not in set(ec.get("exclude") or [])]
+    sub = bool(cfg["transform"].get("background_subtracted"))
+    stat = "pos" if sub else ec.get("stat", "mean")
+    present = {c.split(":")[1] for c in df.columns if c.count(":") == 2 and c.split(":")[0] in ms}
+    out, missing = {}, []
+    for comp in ("nucleus", "cell", "cytoplasm"):
+        if comp not in present:
+            continue
+        cols = [f"{m}:{comp}:{stat}" for m in ms]
+        if any(c not in df.columns for c in cols):
+            missing.append(comp)
+            continue
+        X = df[cols].to_numpy(np.float64)
+        if sub:
+            pos = X >= float(fc.get("positive_fraction", 0.1))
+        else:
+            cf = np.array([cofactor(cfg, m) for m in ms])
+            pos = np.arcsinh(X / cf) >= float(fc.get("positive_asinh", 1.0))
+        n = pos.sum(1).astype(np.float64)
+        n[np.isnan(X).all(1)] = np.nan
+        out[f"{comp}:n_positive"] = n
+    if missing:
+        log.warning("no :%s columns in %s for the number of positive markers (segmented with an older vollmilch?): "
+                    "run `vollmilch segment --reuse-segmentation`", stat, "/".join(missing))
+    return out
 
 
 def feature_matrix(df, cfg, markers=None):
@@ -131,7 +167,16 @@ def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_
     ec = cfg["embedding"]
     seed = ec.get("seed", 0)
     resolutions = leiden_resolutions(ec.get("leiden_resolution") if resolutions is None else resolutions)
-    bk = ec.get("batch_key") if batch_key == "config" else batch_key
+    # batch_key: "config" = embedding.batch_key; None = no Harmony; or a column / list of columns
+    keys = batch_keys(cfg) if batch_key == "config" else batch_keys({"embedding": {"batch_key": batch_key}})
+    for k in keys:
+        if k not in df.columns:
+            raise KeyError(f"batch key {k!r} not in the cell table (columns from samples_table are allowed)")
+        empty = df[k].isna() | (df[k].astype(str).str.strip() == "")
+        if empty.any():
+            where = sorted(df.loc[empty, "sample"].astype(str).unique())
+            raise ValueError(f"samples table: empty {k!r} for {', '.join(where[:8])}{' ...' if len(where) > 8 else ''}; "
+                             f"fill them in or remove {k!r} from embedding.batch_key")
     X, feat_names = feature_matrix(df, cfg, markers)
     n = len(df)
     log.info("embedding '%s': %d cells x %d features", name, n, X.shape[1])
@@ -159,24 +204,27 @@ def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_
     pcs_all = full_pcs() if len(sub) < n else ad.obsm["X_pca"]
 
     variants = [("pca", "X_pca")]
-    if bk:
-        if bk not in df.columns:
-            raise KeyError(f"batch key {bk!r} not in the cell table (columns from samples_table are allowed)")
-        batches = df[bk].astype(str).to_numpy()[sub]
-        if len(set(batches)) < 2:
-            log.warning("  only one batch in %r; Harmony skipped", bk)
+    if keys:
+        batches = pd.DataFrame({k: df[k].astype(str).to_numpy()[sub] for k in keys})
+        for k in [k for k in keys if batches[k].nunique() < 2]:
+            log.warning("  only one value in batch key %r; left out of Harmony", k)
+        keys = [k for k in keys if batches[k].nunique() >= 2]
+        if not keys:
+            log.warning("  Harmony skipped (no batch key with two or more values)")
         else:
             import harmonypy
 
             t = time.time()
-            ho = harmonypy.run_harmony(ad.obsm["X_pca"], pd.DataFrame({"batch": batches}), ["batch"],
-                                       random_state=seed, verbose=False)
+            # harmonypy reads the covariates by column name; prefixed so no name clashes with its internals
+            meta = pd.DataFrame({f"b_{i}": batches[k].to_numpy() for i, k in enumerate(keys)})
+            ho = harmonypy.run_harmony(ad.obsm["X_pca"], meta, list(meta.columns), random_state=seed, verbose=False)
             Z = np.asarray(ho.Z_corr)
             if Z.shape[0] != len(sub):
                 Z = Z.T
             ad.obsm["X_harmony"] = Z
             variants.append(("harmony", "X_harmony"))
-            log.info("  Harmony on %r (%d batches) in %.0f s", bk, len(set(batches)), time.time() - t)
+            log.info("  Harmony on %s (%s batches) in %.0f s", ", ".join(map(repr, keys)),
+                     " x ".join(str(batches[k].nunique()) for k in keys), time.time() - t)
 
     rest = np.flatnonzero(~in_emb)
     leiden_cols = []
@@ -199,8 +247,8 @@ def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_
     outd = cfg.out / "embeddings"
     outd.mkdir(parents=True, exist_ok=True)
     res.to_parquet(outd / f"{name}.parquet", index=False)
-    meta = {"name": name, "n_cells": n, "n_embedded": int(len(sub)), "features": feat_names,
-            "batch_key": bk if len(variants) > 1 else None, "n_pcs": k,
+    meta = {"name": name, "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "n_cells": n, "n_embedded": int(len(sub)), "features": feat_names,
+            "batch_key": keys if len(variants) > 1 else None, "n_pcs": k,
             "leiden_columns": leiden_cols,
             "params": {**{kk: ec.get(kk) for kk in ("n_neighbors", "seed", "compartment", "stat")},
                        "leiden_resolution": resolutions}}

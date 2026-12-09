@@ -158,3 +158,107 @@ def test_old_embedding_files_renamed(tmp_path):
     assert "leiden_1.0" in embs["nojson"].columns
     _, _, cats = viewer_features(df, cfg, embs)
     assert {"leiden 0.8 all", "leiden harmony 0.8 all", "leiden 1.0 nojson"} <= set(cats)
+
+
+def test_to_spe(tmp_path):
+    """SpatialExperiment files; with R + SpatialExperiment installed a loadable spe.rds with assays,
+    rowData cofactors, spatialCoords in µm, the UMAPs, sample_id and the gated populations as labels."""
+    import subprocess
+
+    from vollmilch.embed import run_embedding
+    from vollmilch.pipeline import load_cells
+    from vollmilch.spe import spe_available, to_spe
+
+    cfg = make_cfg(tmp_path)
+    df = load_cells(cfg)
+    run_embedding(cfg, df)
+    gates = tmp_path / "gates.json"
+    gates.write_text(json.dumps({"format": "vollmilch-gates", "version": 1, "populations": [
+        {"id": "g1", "name": "T cells", "parent": None, "x": "CD3:cell:mean", "y": "CD20:cell:mean",
+         "logx": False, "logy": False, "type": "rect", "x0": 3, "x1": None, "y0": None, "y1": None}]}))
+    rds = spe_available()
+    out = to_spe(cfg, gates_path=gates, rds=rds)
+    mk = pd.read_csv(out / "markers.csv.gz")
+    assert mk["marker"].tolist() == MARKERS and (mk["cofactor"] == 5).all() and (mk["stat"] == "mean").all()
+    im = pd.read_csv(out / "images.csv.gz")
+    assert im["sample"].tolist() == ["A", "B"]
+    assert (out / "make_spe.R").exists() and "__VERSION__" not in (out / "make_spe.R").read_text()
+    if not rds:
+        pytest.skip("R with SpatialExperiment not installed")
+    r = subprocess.run(["Rscript", "-e", f'''suppressMessages(library(SpatialExperiment))
+s <- readRDS("{out / "spe.rds"}")
+cat(ncol(s), nrow(s), "|", assayNames(s), "|", spatialCoordsNames(s), "|", sort(reducedDimNames(s)), "|",
+    sort(unique(s$sample_id)), "|", sum(colLabels(s) == "T cells"), "|", rowData(s)$cofactor[1], "|",
+    spatialCoords(s)[1, 1], "\\n")'''], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    parts = [p.split() for p in r.stdout.split("|")]
+    assert parts[0] == [str(len(df)), str(len(MARKERS))]
+    assert parts[1] == ["counts", "asinh"] and parts[2] == ["x_um", "y_um"]
+    assert parts[3] == ["umap_all", "umap_all_harmony"] and parts[4] == ["A", "B"]
+    assert int(parts[5][0]) == 600 and float(parts[6][0]) == 5
+    assert abs(float(parts[7][0]) - df["x_um"].iloc[0]) < 1e-3
+
+
+def _design_cfg(tmp_path, table, batch_key):
+    """Two samples (A, B) with a samples table."""
+    write_cells(tmp_path / "out")
+    (tmp_path / "samples.csv").write_text(table)
+    p = tmp_path / "config.yaml"
+    p.write_text(f"""project: t
+output: out
+source: {{type: png_folder, path: .}}
+regions: {{type: none}}
+samples_table: samples.csv
+transform: {{cofactor: 5}}
+embedding: {{batch_key: {batch_key}, n_neighbors: 10}}
+""")
+    return load_config(p)
+
+
+def test_several_batch_keys(tmp_path, caplog):
+    import logging
+
+    from vollmilch.embed import run_embedding
+    from vollmilch.pipeline import load_cells
+
+    cfg = _design_cfg(tmp_path, "sample,condition,run\nA,WT,r1\nB,KO,r2\n", "[sample, run]")
+    with caplog.at_level(logging.INFO, "vollmilch"):
+        res = run_embedding(cfg, load_cells(cfg))
+    assert "umap_harmony_1" in res.columns and "Harmony on 'sample', 'run' (2 x 2 batches)" in caplog.text
+    meta = json.loads((cfg.out / "embeddings" / "all.json").read_text())
+    assert meta["batch_key"] == ["sample", "run"]
+    # a key with one value is left out
+    cfg = _design_cfg(tmp_path / "one", "sample,condition,run\nA,WT,r1\nB,KO,r1\n", "[condition, run]")
+    caplog.clear()
+    with caplog.at_level(logging.INFO, "vollmilch"):
+        run_embedding(cfg, load_cells(cfg))
+    assert "only one value in batch key 'run'" in caplog.text and "Harmony on 'condition' (2 batches)" in caplog.text
+    assert json.loads((cfg.out / "embeddings" / "all.json").read_text())["batch_key"] == ["condition"]
+    # empty values stop with what to do
+    cfg = _design_cfg(tmp_path / "empty", "sample,condition,run\nA,WT,\nB,KO,r2\n", "[sample, run]")
+    with pytest.raises(ValueError, match="empty 'run' for A; fill them in or remove 'run'"):
+        run_embedding(cfg, load_cells(cfg))
+    for bad in ("3", "[sample, sample]", "[sample, 1]"):
+        with pytest.raises(ValueError, match="batch_key"):
+            _design_cfg(tmp_path / "bad", "sample\nA\nB\n", bad)
+
+
+def test_design_columns_in_exports(tmp_path):
+    """samples.csv columns reach the viewer categories and the Seurat / SPE metadata."""
+    import subprocess
+
+    from vollmilch.gating import viewer_features
+    from vollmilch.pipeline import load_cells
+    from vollmilch.spe import spe_available, to_spe
+
+    cfg = _design_cfg(tmp_path, "sample,condition\nA,WT\nB,KO\n", "sample")
+    df = load_cells(cfg)
+    _, _, cats = viewer_features(df, cfg)
+    assert set(cats["condition"]) == {"WT", "KO"}
+    out = to_spe(cfg, rds=spe_available())
+    meta = pd.read_csv(out / "metadata.csv.gz", index_col=0)
+    assert (meta["condition"] == np.where(meta["sample"] == "A", "WT", "KO")).all()
+    if spe_available():
+        r = subprocess.run(["Rscript", "-e", f'suppressMessages(library(SpatialExperiment)); s <- readRDS("{out / "spe.rds"}"); '
+                            'cat(table(s$condition, s$sample_id))'], capture_output=True, text=True)
+        assert r.stdout.split() == ["0", "900", "900", "0"], r.stdout + r.stderr  # KO/WT x A/B

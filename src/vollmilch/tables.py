@@ -8,8 +8,8 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .embed import cofactor, leiden_columns, marker_names
-from .gating import _cluster_strings, evaluate_gates, load_gates, population_path, viewer_features
+from .embed import cofactor, leiden_columns, marker_names, positive_counts
+from .gating import _cluster_strings, apply_gates, load_gates, population_path
 
 log = logging.getLogger("vollmilch")
 
@@ -49,13 +49,14 @@ def cell_metadata(cfg, df, markers, embs, gates_path=None) -> pd.DataFrame:
     index = cell_id as str."""
     meta = df[[c for c in df.columns if c not in META_SKIP and not (c.count(":") == 2 and c.split(":")[0] in markers)]].copy()
     meta.columns = [r_name(c) for c in meta.columns]
+    for c, v in positive_counts(cfg=cfg, df=df).items():
+        meta[r_name(c)] = v
     for name, e in embs.items():
         e = e.set_index("cell_id").reindex(df["cell_id"])
         for col, r, harmony in leiden_columns(e):
             meta[leiden_meta_name(name, r, harmony)] = _cluster_strings(e[col])
     if gates_path:
-        vals, _, _ = viewer_features(df, cfg, embs)
-        member, pops, best = evaluate_gates(vals, load_gates(gates_path))
+        _, _, member, pops, best = apply_gates(cfg, df, load_gates(gates_path), embs)
         names = np.array(["none"] + [p["name"] for p in pops], dtype=object)
         paths = np.array(["none"] + [population_path(pops, i) for i in range(len(pops))], dtype=object)
         meta["population"], meta["population_path"] = names[best + 1], paths[best + 1]

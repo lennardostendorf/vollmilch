@@ -12,8 +12,10 @@ The questions (everything not asked keeps the commented default in config.yaml):
   7. thumbnail channels          -> thumbnails.channels
   8. asinh cofactor              -> transform.cofactor (one value, suggested from the pixels) or
                                     transform.cofactors: cofactors.csv (from `vollmilch cofactors`)
-  9. Harmony batch column        -> embedding.batch_key (only if samples.csv has columns besides sample)
-A samples table (samples.csv next to the images) is used when present.
+  9. experimental design         -> samples_table: samples.csv next to the config, one row per sample,
+                                    with the columns named (condition, patient, ...); only if no
+                                    samples.csv exists next to the config or the images (then it is used)
+     Harmony batch columns       -> embedding.batch_key (one column or a list; only with a samples table)
 
 The prompts work in any terminal: arrow keys + space where the terminal allows raw key input
 (macOS, Linux), numbered lists otherwise (e.g. Windows). Tests drive the flow with a scripted
@@ -620,8 +622,10 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     else:
         ans["cofactors_file"] = "cofactors.csv"
 
-    # samples table (used when found) and the Harmony batch column
-    st = next((f for f in [(path if path.is_dir() else path.parent) / "samples.csv", cwd / "data" / "samples.csv"] if f.is_file()), None)
+    # 9. samples table: used when found, else optionally written (experimental design); Harmony batch columns
+    st = next((f for f in [base / "samples.csv", (path if path.is_dir() else path.parent) / "samples.csv",
+                           cwd / "data" / "samples.csv"] if f.is_file()), None)
+    extra = []
     if st:
         ans["samples_table"] = _rel(st, base)
         import pandas as pd
@@ -633,11 +637,27 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
             t = None
         extra = [c for c in (t.columns if t is not None else []) if c != "sample"]
         ui.say(f"  using {st.name}" + (f" (columns {', '.join(extra)})" if extra else ""))
-        if extra:
-            bopts = ["sample", *extra, "none"]
-            bdesc = ["correct between samples", *[f"values: {', '.join(sorted(t[c].dropna().unique())[:6])}" for c in extra],
-                     "no batch correction (only the uncorrected UMAP)"]
-            ans["batch_key"] = bopts[ui.choice("Harmony batch column (embedding)", bopts, 0, bdesc)]
+    elif ui.choice("Experimental design", ["no", "yes"], 0,
+                   ["no samples table (`vollmilch samples` can write one later)",
+                    "samples.csv next to the config: one row per sample, your columns (e.g. condition, patient, run); "
+                    "colour options in the viewer, Harmony batch keys, in every export"]) == 1:
+        from .pipeline import check_sample_columns
+
+        while True:
+            try:
+                cols = check_sample_columns(c for c in ui.text("Columns (comma-separated)", "condition").split(",") if c.strip())
+                if cols:
+                    break
+                ui.say("  at least one column, e.g. condition")
+            except ValueError as e:
+                ui.say(f"  {e}")
+        ans["design_columns"] = extra = cols
+        ans["samples_table"] = "samples.csv"
+    if extra:
+        bopts = ["sample", *extra]
+        sel = ui.toggle("Harmony batch columns (embedding; none ticked: no Harmony)", bopts, [0])
+        keys = [bopts[i] for i in sel]
+        ans["batch_key"] = keys[0] if len(keys) == 1 else (keys or "none")
 
     # write
     txt = template_text()
@@ -689,6 +709,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     if bad:
         raise RuntimeError(f"init wizard wrote {bad} instead of {[ans[kk] for kk in bad]}; please report this")
     ui.say(f"\nwrote {out}")
+    regs = None
     try:
         from .regions import get_regions
         from .sources import open_source
@@ -699,6 +720,14 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
         ui.say(f"  {len(regs)} sample(s): {', '.join(r.sample for r in regs[:12])}{' ...' if len(regs) > 12 else ''}")
     except Exception as e:  # noqa: BLE001 - a hint, not a failure: the config is written
         ui.say(f"  note: samples not found yet ({e})")
+    if ans.get("design_columns"):
+        from .pipeline import update_samples_table
+
+        st = base / "samples.csv"
+        update_samples_table(st, [r.sample for r in regs or []], ans["design_columns"])
+        ui.say(f"wrote {st}: " + (f"{len(regs)} sample(s)" if regs else "columns only; `vollmilch samples "
+                                   f"{out}` adds the samples once they are found")
+               + f". Fill in {', '.join(ans['design_columns'])} before `vollmilch embed`.")
     nxt = f"vollmilch inspect {out}, then vollmilch segment {out}"
     if "cofactors_file" in ans:
         nxt += f", then vollmilch cofactors {out}"
