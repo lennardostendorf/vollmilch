@@ -121,7 +121,7 @@ def cmd_inspect(a):
     cof = cfg["transform"].get("cofactors") or {}
     if cfg["transform"].get("_cofactors_missing"):
         print(f"cofactors   {cfg['transform']['_cofactors_file']} does not exist yet: run `vollmilch cofactors "
-              f"{a.config}` once every sample is segmented (embed, report, export and to_seurat need it)")
+              f"{a.config}` once every sample is segmented (embed, report, export, to_seurat and to_spe need it)")
     elif cof:
         unknown = [m for m in cof if m not in src.channel_names]
         f = cfg["transform"].get("_cofactors_file")
@@ -225,6 +225,16 @@ def cmd_to_seurat(a):
     setup_logging(cfg.out, a.verbose)
     print(to_seurat(cfg, out_dir=a.output, gates_path=a.gates, compartment=a.compartment, stat=a.stat,
                     assay=a.assay, samples=a.samples.split(",") if a.samples else None, rds=not a.no_rds))
+
+
+def cmd_to_spe(a):
+    from .pipeline import setup_logging
+    from .spe import to_spe
+
+    cfg = _cfg(a.config, cofactors=True)
+    setup_logging(cfg.out, a.verbose)
+    print(to_spe(cfg, out_dir=a.output, gates_path=a.gates, compartment=a.compartment, stat=a.stat,
+                 samples=a.samples.split(",") if a.samples else None, rds=not a.no_rds))
 
 
 def cmd_to_spatialdata(a):
@@ -333,6 +343,15 @@ def main(argv=None):
     s.add_argument("--samples")
     s.add_argument("--no-rds", action="store_true", help="only write the files, do not run R")
     s.add_argument("-o", "--output", help="output folder (default: <output>/seurat)")
+
+    s = add("to_spe", cmd_to_spe, "Bioconductor SpatialExperiment (spe.rds, if R with SpatialExperiment is installed) "
+            "or the matrix files to build one")
+    s.add_argument("--gates", help="gates JSON: adds population, population_path and gate_<name> to colData")
+    s.add_argument("--compartment", help="default: embedding.compartment")
+    s.add_argument("--stat", help="default: embedding.stat (must be in features.stats)")
+    s.add_argument("--samples")
+    s.add_argument("--no-rds", action="store_true", help="only write the files, do not run R")
+    s.add_argument("-o", "--output", help="output folder (default: <output>/spe)")
 
     s = add("to_spatialdata", cmd_to_spatialdata, "scverse SpatialData store (.zarr): cell table, masks, region outlines, "
             "and the images linked or copied (needs vollmilch[spatial])")

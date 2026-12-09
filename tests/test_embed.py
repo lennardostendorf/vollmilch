@@ -158,3 +158,42 @@ def test_old_embedding_files_renamed(tmp_path):
     assert "leiden_1.0" in embs["nojson"].columns
     _, _, cats = viewer_features(df, cfg, embs)
     assert {"leiden 0.8 all", "leiden harmony 0.8 all", "leiden 1.0 nojson"} <= set(cats)
+
+
+def test_to_spe(tmp_path):
+    """SpatialExperiment files; with R + SpatialExperiment installed a loadable spe.rds with assays,
+    rowData cofactors, spatialCoords in µm, the UMAPs, sample_id and the gated populations as labels."""
+    import subprocess
+
+    from vollmilch.embed import run_embedding
+    from vollmilch.pipeline import load_cells
+    from vollmilch.spe import spe_available, to_spe
+
+    cfg = make_cfg(tmp_path)
+    df = load_cells(cfg)
+    run_embedding(cfg, df)
+    gates = tmp_path / "gates.json"
+    gates.write_text(json.dumps({"format": "vollmilch-gates", "version": 1, "populations": [
+        {"id": "g1", "name": "T cells", "parent": None, "x": "CD3:cell:mean", "y": "CD20:cell:mean",
+         "logx": False, "logy": False, "type": "rect", "x0": 3, "x1": None, "y0": None, "y1": None}]}))
+    rds = spe_available()
+    out = to_spe(cfg, gates_path=gates, rds=rds)
+    mk = pd.read_csv(out / "markers.csv.gz")
+    assert mk["marker"].tolist() == MARKERS and (mk["cofactor"] == 5).all() and (mk["stat"] == "mean").all()
+    im = pd.read_csv(out / "images.csv.gz")
+    assert im["sample"].tolist() == ["A", "B"]
+    assert (out / "make_spe.R").exists() and "__VERSION__" not in (out / "make_spe.R").read_text()
+    if not rds:
+        pytest.skip("R with SpatialExperiment not installed")
+    r = subprocess.run(["Rscript", "-e", f'''suppressMessages(library(SpatialExperiment))
+s <- readRDS("{out / "spe.rds"}")
+cat(ncol(s), nrow(s), "|", assayNames(s), "|", spatialCoordsNames(s), "|", sort(reducedDimNames(s)), "|",
+    sort(unique(s$sample_id)), "|", sum(colLabels(s) == "T cells"), "|", rowData(s)$cofactor[1], "|",
+    spatialCoords(s)[1, 1], "\\n")'''], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    parts = [p.split() for p in r.stdout.split("|")]
+    assert parts[0] == [str(len(df)), str(len(MARKERS))]
+    assert parts[1] == ["counts", "asinh"] and parts[2] == ["x_um", "y_um"]
+    assert parts[3] == ["umap_all", "umap_all_harmony"] and parts[4] == ["A", "B"]
+    assert int(parts[5][0]) == 600 and float(parts[6][0]) == 5
+    assert abs(float(parts[7][0]) - df["x_um"].iloc[0]) < 1e-3

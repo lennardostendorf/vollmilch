@@ -61,7 +61,7 @@ vollmilch report config.yaml                    # -> vollmilch_out/report.html
 vollmilch export config.yaml report_gates.json  # -> vollmilch_out/export/report_gates/
 ```
 
-`vollmilch run config.yaml` does segment + embed + report in one go. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spatialdata config.yaml` to SpatialData, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below). `segmentation.mode: grid` analyses squares of tissue instead of cells (see Segmentation).
+`vollmilch run config.yaml` does segment + embed + report in one go. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spe config.yaml` to a SpatialExperiment, `vollmilch to_spatialdata config.yaml` to SpatialData, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below). `segmentation.mode: grid` analyses squares of tissue instead of cells (see Segmentation).
 
 To try it without your own data, on a synthetic slide with two biopsies (the report ends up in `demo_out/report.html`):
 
@@ -160,7 +160,7 @@ transform:
   cofactors: cofactors.csv    # columns marker,cofactor (others ignored); or a mapping {CD3: 20}
 ```
 
-The file may be named in the config before it exists, e.g. right after `vollmilch init`. Until it does, `init`, `inspect`, `segment`, `pixels` and `cofactors` run normally (they don't use cofactors), and `embed`, `report`, `export`, `to_seurat` and `run` stop and say so. Once every sample is segmented, `vollmilch cofactors` saves its suggestions to that file, so the pipeline can go on right away; to change them, save the viewer's table over it. An existing file is never overwritten.
+The file may be named in the config before it exists, e.g. right after `vollmilch init`. Until it does, `init`, `inspect`, `segment`, `pixels` and `cofactors` run normally (they don't use cofactors), and `embed`, `report`, `export`, `to_seurat`, `to_spe` and `run` stop and say so. Once every sample is segmented, `vollmilch cofactors` saves its suggestions to that file, so the pipeline can go on right away; to change them, save the viewer's table over it. An existing file is never overwritten.
 
 Values well below the cofactor stay near-linear and compressed around 0, values above it are log-scaled. The suggestion is computed per sample (▲ on each ridge); the marker suggestion is the median over samples. The rule depends on `transform.background_subtracted` (asked by `vollmilch init`; default `false`):
 
@@ -240,7 +240,22 @@ writes a [Seurat](https://satijalab.org/seurat/) object if R with Seurat (v5) is
 - metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_<res>_<embedding>`, `leiden_harmony_<res>_<embedding>`), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
 - reductions: every UMAP (`umap_all`, `umap_all_harmony`, …; cells outside a subsampled embedding are `NA`) and `spatial` (x and −y in µm, so `DimPlot(obj, reduction = "spatial")` shows the tissue as in the image).
 
-The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes.tsv.gz`), plus `asinh.mtx.gz`, `metadata.csv.gz` and `reduction_*.csv.gz`. Zeros are not stored, so background-subtracted data stays small.
+The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes.tsv.gz`), plus `asinh.mtx.gz`, `metadata.csv.gz`, `reduction_*.csv.gz`, `markers.csv.gz` (cofactor per marker) and `images.csv.gz` (source image per sample). Zeros are not stored, so background-subtracted data stays small.
+
+## To SpatialExperiment
+
+```bash
+vollmilch to_spe config.yaml --gates gates.json   # -> vollmilch_out/spe/spe.rds
+```
+
+writes a Bioconductor [SpatialExperiment](https://bioconductor.org/packages/SpatialExperiment/) if R with SpatialExperiment is installed, otherwise the same files as for Seurat (`Rscript make_spe.R` in that folder builds it later):
+- assays `counts` = raw per-cell intensities and `asinh` = `asinh(intensity / cofactor)`; `rowData` = compartment, stat and cofactor per marker.
+- `colData`: the same columns as the Seurat metadata (`sample_id` = sample, position in px, morphology, `leiden_<res>_<embedding>`, populations and gates). `colLabels`: populations, else the last Leiden clustering.
+- `spatialCoords`: `x_um`, `y_um` as in the image (y downwards, like QuPath).
+- `reducedDims`: every UMAP (`umap_all`, `umap_all_harmony`, …; `NA` outside a subsampled embedding).
+- no images (`imgData` is for RGB pictures, not 30+ channel stacks): `metadata(spe)$vollmilch$images` lists the source image, region and pixel size of each sample.
+
+`--samples`, `--compartment`, `--stat` and `--no-rds` work as for `to_seurat`.
 
 ## To SpatialData
 
@@ -287,6 +302,7 @@ vollmilch_out/
   report.html
   export/<gates>/  <image>_cells.geojson  classes.csv  population_counts.csv  <image>_spots.geojson
   seurat/  seurat.rds  make_seurat.R  matrix.mtx.gz  features.tsv.gz  barcodes.tsv.gz  asinh.mtx.gz  ...
+  spe/     spe.rds  make_spe.R  (same files as seurat/)
   spatialdata.zarr/             (to_spatialdata)
   pixels/  pixels.html  model.npz  clusters.csv  abundance.csv  neighbors.csv  labels/<sample>.tif|png
   vollmilch.log
