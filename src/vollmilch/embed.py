@@ -46,6 +46,42 @@ def embedding_markers(df, cfg, markers=None):
     return ms, cols
 
 
+def positive_counts(df, cfg) -> dict[str, np.ndarray]:
+    """Number of positive markers per object and compartment: {'cell:n_positive': ..., 'nucleus:n_positive': ...}
+    (NaN where the compartment is missing, e.g. cells without nucleus). Markers: embedding.markers minus
+    embedding.exclude. Positive: with transform.background_subtracted, at least features.positive_fraction
+    of the compartment's pixels > 0 (stat `pos`); otherwise asinh(embedding.stat / cofactor) >=
+    features.positive_asinh. Computed when used, so changing the thresholds needs no new segmentation."""
+    ec, fc = cfg["embedding"], cfg["features"]
+    names = marker_names(df)
+    ms = names if ec["markers"] in ("all", None) else [m for m in ec["markers"] if m in names]
+    ms = [m for m in ms if m not in set(ec.get("exclude") or [])]
+    sub = bool(cfg["transform"].get("background_subtracted"))
+    stat = "pos" if sub else ec.get("stat", "mean")
+    present = {c.split(":")[1] for c in df.columns if c.count(":") == 2 and c.split(":")[0] in ms}
+    out, missing = {}, []
+    for comp in ("nucleus", "cell", "cytoplasm"):
+        if comp not in present:
+            continue
+        cols = [f"{m}:{comp}:{stat}" for m in ms]
+        if any(c not in df.columns for c in cols):
+            missing.append(comp)
+            continue
+        X = df[cols].to_numpy(np.float64)
+        if sub:
+            pos = X >= float(fc.get("positive_fraction", 0.1))
+        else:
+            cf = np.array([cofactor(cfg, m) for m in ms])
+            pos = np.arcsinh(X / cf) >= float(fc.get("positive_asinh", 1.0))
+        n = pos.sum(1).astype(np.float64)
+        n[np.isnan(X).all(1)] = np.nan
+        out[f"{comp}:n_positive"] = n
+    if missing:
+        log.warning("no :%s columns in %s for the number of positive markers (segmented with an older vollmilch?): "
+                    "run `vollmilch segment --reuse-segmentation`", stat, "/".join(missing))
+    return out
+
+
 def feature_matrix(df, cfg, markers=None):
     ms, cols = embedding_markers(df, cfg, markers)
     X = np.column_stack([np.arcsinh(df[c].to_numpy(np.float64) / cofactor(cfg, m)) for m, c in zip(ms, cols)])

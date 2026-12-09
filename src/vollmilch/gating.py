@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from .config import res_label
-from .embed import cofactor, leiden_columns, marker_names
+from .embed import cofactor, leiden_columns, marker_names, positive_counts
 
 log = logging.getLogger("vollmilch")
 
@@ -81,6 +81,10 @@ def viewer_features(df: pd.DataFrame, cfg, embeddings: dict | None = None):
                 c = f"{m}:{comp}:{st}"
                 if c not in df.columns:
                     continue
+                if st == "pos":  # a share of pixels: not transformed
+                    cols[c] = round_sig(df[c].to_numpy(np.float64))
+                    desc.append({"key": c, "label": f"{m}", "group": f"Markers: {comp} pixels > 0 (fraction)", "marker": m})
+                    continue
                 cf = cofactor(cfg, m)
                 cols[c] = round_sig(np.arcsinh(df[c].to_numpy(np.float64) / cf))
                 desc.append({"key": c, "label": f"{m}", "group": f"Markers: {comp} {st} (asinh)", "marker": m, "cofactor": cf})
@@ -89,6 +93,12 @@ def viewer_features(df: pd.DataFrame, cfg, embeddings: dict | None = None):
             cols[c] = round_sig(df[c].to_numpy(np.float64))
             grp = "Nucleus" if c.startswith("nucleus:") else ("Square" if cfg["segmentation"]["mode"] == "grid" else "Cell shape")
             desc.append({"key": c, "label": c.split(":", 1)[1], "group": grp})
+    for c, v in positive_counts(df, cfg).items():
+        comp = c.split(":")[0]
+        if comp in (rc.get("compartments") or ["cell", "nucleus"]):
+            cols[c] = round_sig(v)
+            desc.append({"key": c, "label": f"n positive ({'square' if cfg['segmentation']['mode'] == 'grid' else comp})",
+                         "group": "Positive markers"})
     for c in df.columns:
         if c.startswith("spots:") and c.count(":") == 2:
             _, ch, f = c.split(":")

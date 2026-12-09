@@ -129,6 +129,7 @@ segmentation:
 ## Features (`samples/<sample>/cells.parquet`)
 
 - `<marker>:<compartment>:<stat>`: raw intensity (stats `mean`, the default, `median`, `max`, `sd`, or any percentile `p1` … `p99`, e.g. `p90`, `p99`) in `nucleus`, `cell`, `cytoplasm`. The median ignores bright specks and signal spilling in from neighbours: set `features.stats: [median]` (embedding and viewer then use it too). In background-subtracted images (most pixels exactly 0, e.g. MELC), though, a cell's median is 0 unless more than half of its pixels are stained, which loses membrane markers and small stained areas: keep `mean` there.
+- `<marker>:<compartment>:pos`: the share of the object's pixels above 0, always extracted (output from older versions gets it with `vollmilch segment --reuse-segmentation`). Add `pos` to `report.stats` to plot it per marker.
 - `nucleus:*`: area, perimeter, circularity, eccentricity, solidity, axes, aspect ratio; DAPI integrated intensity, CV, gradient, local SD, bright-chromatin fraction
 - `cell:*`: the same shape features, plus nucleus/cell area ratio
 - `x_px, y_px` (image pixels) and `x_um, y_um`
@@ -136,6 +137,8 @@ segmentation:
 - `mode: grid`: `grid_row`, `grid_col`, `cell:area_um2`, `cell:region_fraction`, `cell:tissue_fraction` instead of the shape features
 
 Tables are Parquet (`arrow::read_parquet()` in R). The viewer and the embedding use `asinh(value / cofactor)`, with per-marker cofactors in `transform.cofactors`.
+
+**Positive markers.** The viewer (group *Positive markers*) and the exports (`cell_n_positive`, `nucleus_n_positive`) also count how many markers each cell and nucleus is positive for, e.g. to find cells without any positive marker. Counted are the embedding markers (`embedding.markers` minus `embedding.exclude`, so DAPI only if it is in the embedding). With `transform.background_subtracted: true`, a marker counts when at least `features.positive_fraction` (default 0.1) of the compartment's pixels are above 0; otherwise when `asinh(value / cofactor)` (of `embedding.stat`) is at least `features.positive_asinh` (default 1). The count is computed whenever cells are loaded, so changing the thresholds needs no new segmentation.
 
 ## Spots
 

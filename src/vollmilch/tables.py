@@ -8,7 +8,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .embed import cofactor, leiden_columns, marker_names
+from .embed import cofactor, leiden_columns, marker_names, positive_counts
 from .gating import _cluster_strings, apply_gates, load_gates, population_path
 
 log = logging.getLogger("vollmilch")
@@ -49,6 +49,8 @@ def cell_metadata(cfg, df, markers, embs, gates_path=None) -> pd.DataFrame:
     index = cell_id as str."""
     meta = df[[c for c in df.columns if c not in META_SKIP and not (c.count(":") == 2 and c.split(":")[0] in markers)]].copy()
     meta.columns = [r_name(c) for c in meta.columns]
+    for c, v in positive_counts(cfg=cfg, df=df).items():
+        meta[r_name(c)] = v
     for name, e in embs.items():
         e = e.set_index("cell_id").reindex(df["cell_id"])
         for col, r, harmony in leiden_columns(e):

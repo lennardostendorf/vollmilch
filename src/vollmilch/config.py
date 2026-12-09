@@ -202,8 +202,12 @@ def load_config(path: str | Path) -> Config:
         if c not in ("nucleus", "cell", "cytoplasm"):
             raise ValueError(f"unknown compartment {c}")
     for s in cfg["features"]["stats"]:
-        if s not in ("median", "mean", "max", "sd") and not re.fullmatch(r"p[1-9][0-9]?", str(s)):
-            raise ValueError(f"unknown stat {s} (mean, median, max, sd or a percentile p1 ... p99, e.g. p90)")
+        if s not in ("median", "mean", "max", "sd", "pos") and not re.fullmatch(r"p[1-9][0-9]?", str(s)):
+            raise ValueError(f"unknown stat {s} (mean, median, max, sd, pos or a percentile p1 ... p99, e.g. p90)")
+    for k, lo, hi in (("positive_fraction", 0, 1), ("positive_asinh", 0, float("inf"))):
+        v = cfg["features"].get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            raise ValueError(f"features.{k} must be a number from {lo} to {hi} (is {v!r})")
     # embedding and report can only use extracted statistics. A config from `vollmilch init` lists
     # every key, so a changed features.stats (e.g. [median]) usually leaves embedding.stat: mean
     # behind: use the first of features.stats instead and say so, rather than refuse the config.

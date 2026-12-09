@@ -74,7 +74,10 @@ features:
   compartments: [nucleus, cell] # any of nucleus, cell, cytoplasm (cytoplasm = cell minus nucleus)
   stats: [mean]                 # any of mean, median, max, sd, p1...p99 (e.g. p90). median ignores bright specks and spill-over,
                                 # but is 0 in background-subtracted images (e.g. MELC) unless over half of a
-                                # cell's pixels are stained: keep mean there
+                                # cell's pixels are stained: keep mean there. pos (share of pixels > 0) is always extracted
+  positive_fraction: 0.1        # "n positive" per cell and nucleus counts the embedding markers present: with
+                                # transform.background_subtracted, at least this share of the pixels > 0 ...
+  positive_asinh: 1.0           # ... otherwise asinh(value / cofactor) >= this (value: embedding.stat)
   nuclear_texture: true         # DAPI texture/heterogeneity per nucleus
 
 # ---------------------------------------------------------------- spots
