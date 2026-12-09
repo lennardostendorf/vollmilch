@@ -30,8 +30,9 @@ Make a project folder with your images in a `data` subfolder, and run every comm
 
 ```
 my_project/
-  data/            images, plus QuPath region outlines and an optional samples.csv
+  data/            images, plus QuPath region outlines
   config.yaml      settings, written by vollmilch init and then edited
+  samples.csv      optional: one row per sample with condition, patient, ... (experimental design)
   vollmilch_out/   all results, created by vollmilch
 ```
 
@@ -43,9 +44,10 @@ my_project/
 4. the segmentation mode (`nuclei`, `expand`, `cells`, or `grid` for squares instead of cells; for `cells` the membrane channels, for `grid` the square size) and where markers are measured (nucleus + cell, cell, nucleus, or also the cytoplasm),
 5. channels to leave out (Blank, Empty, autofluorescence are pre-ticked), spot channels, and thumbnail channels,
 6. the asinh cofactor: one value for all markers (a value suggested from the image's pixels is offered, with typical values for other data), or per-marker values from `vollmilch cofactors` (see Cofactors),
-7. with a `samples.csv` next to the images that has columns besides `sample`: the Harmony batch column (or none).
+7. the experimental design, if there is no `samples.csv` yet: the columns to describe the samples (e.g. `condition, patient, run`); it then writes `samples.csv` next to the config, one row per sample found, for you to fill in,
+8. with a samples table: the Harmony batch columns (`sample`, any of its columns, several, or none).
 
-Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` ticks all or none, Enter confirms (on Windows: type the numbers). Everything else keeps the defaults in the file, with comments to change them later; a `samples.csv` next to the images is used automatically and the nuclear stain is left out of the UMAP. At the end it lists the samples it found. `vollmilch init --mute` writes the plain template instead, to edit by hand (also what happens when input is not a terminal). Relative paths in the config count from the config file. `vollmilch inspect` then checks that the images, channels and regions are found, before anything long runs.
+Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` ticks all or none, Enter confirms (on Windows: type the numbers). Everything else keeps the defaults in the file, with comments to change them later; a `samples.csv` next to the config or the images is used automatically and the nuclear stain is left out of the UMAP. At the end it lists the samples it found. `vollmilch init --mute` writes the plain template instead, to edit by hand (also what happens when input is not a terminal). Relative paths in the config count from the config file. `vollmilch inspect` then checks that the images, channels and regions are found, before anything long runs.
 
 **MELC data:** answer the pixel-size question with 0.325 µm/px if the files carry none, and measure markers in the whole cell. PNG exports: one PNG per marker, file name = marker name, each field of view in its own folder `data/<fov>/<marker>.png`.
 
@@ -53,6 +55,7 @@ Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` tic
 cd my_project
 vollmilch init                                  # questions; or --mute [--type qptiff|ome_tiff|ome_zarr|png_folder]
 vollmilch inspect config.yaml                   # channels, pixel size, samples; checks channel names
+vollmilch samples config.yaml --columns condition,patient   # optional: samples.csv for the experimental design
 vollmilch segment config.yaml                   # resumable; --samples A,B  --force  --reuse-segmentation
 vollmilch cofactors config.yaml                 # optional: tune asinh cofactors -> vollmilch_out/cofactors/cofactors.html
 vollmilch embed config.yaml
@@ -93,7 +96,7 @@ For PNG sources, vollmilch writes `vollmilch_out/images/<image>.ome.tif` (all ch
 
 Cells are kept if their centroid lies inside the region. Pixels outside the region are blanked before segmentation, so neighbouring biopsies don't leak in.
 
-`samples_table` (CSV with a `sample` column plus e.g. `patient`, `condition`, `run`) adds colour-by options and the Harmony batch key.
+**Experimental design.** `samples_table` (CSV with a `sample` column plus e.g. `patient`, `condition`, `run`) describes the samples. Its columns are colour-by options in the viewer, can be Harmony batch keys (`embedding.batch_key`), and are carried into every export (Seurat metadata, SpatialExperiment colData, SpatialData obs). `vollmilch samples config.yaml --columns condition,patient` writes it next to the config, with one row per sample found and the columns empty, and points the config at it. Run it again after adding images or to add a column: new samples and columns are added, filled-in values stay. `vollmilch inspect` reports samples without a row and empty batch-key cells; `embed` stops on empty batch-key cells.
 
 ## Segmentation
 
@@ -180,7 +183,7 @@ New cofactors need `vollmilch embed` and `vollmilch report`, not a new segmentat
 
 ## Embedding
 
-`vollmilch embed` z-scores the chosen markers (optionally plus morphology), runs PCA, then neighbours → UMAP → Leiden twice: on the PCA and on the Harmony-corrected PCA (`embedding.batch_key`: `sample` or any `samples_table` column). Above `max_cells`, UMAP runs on a random subset and Leiden labels are transferred to all cells by kNN.
+`vollmilch embed` z-scores the chosen markers (optionally plus morphology), runs PCA, then neighbours → UMAP → Leiden twice: on the PCA and on the Harmony-corrected PCA (`embedding.batch_key`: `sample`, any `samples_table` column, or a list of them, e.g. `[patient, run]`, which Harmony corrects for together; a key with only one value is left out). Above `max_cells`, UMAP runs on a random subset and Leiden labels are transferred to all cells by kNN.
 
 Leiden runs once per resolution in `embedding.leiden_resolution`: one number or a list, e.g. `[0.5, 1.0, 2.0]` (or `vollmilch embed config.yaml --resolutions 0.5,1,2` for one run). Each gives its own column, `leiden_<res>` and `leiden_harmony_<res>` (`leiden_0.5`, `leiden_harmony_2.0`, …), also with a single resolution. Neighbours and UMAP are computed once, so extra resolutions cost little. Embeddings made by earlier versions (`leiden`, `leiden_harmony`) are read as `leiden_<their resolution>`.
 

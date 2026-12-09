@@ -192,6 +192,91 @@ def load_samples_table(cfg) -> pd.DataFrame | None:
     return t
 
 
+# columns of the cell table (and exports) a samples table must not redefine
+RESERVED_COLUMNS = {"sample", "image", "cell", "cell_id", "object_id", "x_px", "y_px", "x_um", "y_um", "has_nucleus",
+                    "grid_row", "grid_col", "population", "population_path", "in_embedding"}
+
+
+def _delimiter(path: Path) -> str:
+    import csv
+
+    try:
+        return csv.Sniffer().sniff(path.read_text(encoding="utf-8")[:4096], delimiters=",;\t").delimiter
+    except (csv.Error, OSError):
+        return ","
+
+
+def check_sample_columns(columns) -> list[str]:
+    """Column names for a samples table, stripped; ValueError for empty, repeated or reserved ones."""
+    cols = []
+    for c in columns:
+        c = str(c).strip()
+        if not c or ":" in c or c in RESERVED_COLUMNS or c.startswith(("leiden_", "gate_")):
+            raise ValueError(f"samples table: {c!r} cannot be a column name (empty, with ':' or used by vollmilch: "
+                             f"{', '.join(sorted(RESERVED_COLUMNS))}, leiden_*, gate_*)")
+        if c in cols:
+            raise ValueError(f"samples table: column {c!r} given twice")
+        cols.append(c)
+    return cols
+
+
+def update_samples_table(path, samples, columns=()) -> tuple[list[str], list[str]]:
+    """Create or extend a samples table: one row per sample (in the given order) and the given
+    columns. Existing rows, values, column order and delimiter are kept; new columns start empty;
+    rows of samples not given are kept. Returns (added samples, added columns)."""
+    path = Path(path)
+    cols = check_sample_columns(columns)
+    if path.is_file():
+        sep = _delimiter(path)
+        t = pd.read_csv(path, sep=sep, dtype=str, keep_default_na=False)
+        if "sample" not in t.columns:
+            raise ValueError(f"{path} needs a 'sample' column")
+    else:
+        sep, t = ",", pd.DataFrame({"sample": pd.Series(dtype=str)})
+    new_cols = [c for c in cols if c not in t.columns]
+    for c in new_cols:
+        t[c] = ""
+    have = set(t["sample"])
+    new_rows = [s for s in dict.fromkeys(map(str, samples)) if s not in have]
+    if new_rows:
+        t = pd.concat([t, pd.DataFrame({"sample": new_rows})], ignore_index=True).fillna("")
+    if new_rows or new_cols or not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        t.to_csv(path, sep=sep, index=False)
+    return new_rows, new_cols
+
+
+def samples_table_issues(cfg, samples) -> list[str]:
+    """Problems of the samples table for these samples: missing rows, rows of unknown samples,
+    empty cells in the Harmony batch columns."""
+    from .config import batch_keys
+
+    t = load_samples_table(cfg)
+    if t is None:
+        return []
+    out = []
+    samples = list(dict.fromkeys(map(str, samples)))
+    missing = [s for s in samples if s not in set(t["sample"])]
+    if missing:
+        out.append(f"no row for {len(missing)} sample(s): {', '.join(missing[:8])}{' ...' if len(missing) > 8 else ''} "
+                   f"(`vollmilch samples <config>` adds them)")
+    extra = [s for s in t["sample"] if s not in set(samples)]
+    if extra:
+        out.append(f"rows for samples not found: {', '.join(extra[:8])}{' ...' if len(extra) > 8 else ''}")
+    rows = t[t["sample"].isin(samples)]
+    for k in batch_keys(cfg):
+        if k in RESERVED_COLUMNS:  # sample, image: from the cell table
+            continue
+        if k not in t.columns:
+            out.append(f"embedding.batch_key {k!r} is not a column of the samples table")
+            continue
+        empty = rows.loc[rows[k].isna() | (rows[k].astype(str).str.strip() == ""), "sample"].tolist()
+        if empty:
+            out.append(f"batch key {k!r} is empty for {', '.join(empty[:8])}{' ...' if len(empty) > 8 else ''}: "
+                       "fill it in before `vollmilch embed`")
+    return out
+
+
 def load_cells(cfg, samples=None) -> pd.DataFrame:
     names = samples or completed_samples(cfg)
     if not names:

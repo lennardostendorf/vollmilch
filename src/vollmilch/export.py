@@ -123,9 +123,10 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
     # measurements
     meas_cols = []
     if measurements in ("markers", "all"):
+        stats = set(cfg["features"]["stats"])  # not `pos`, extracted for the positive-marker count, unless listed
         for m in marker_names(df):
             for c in df.columns:
-                if c.startswith(f"{m}:") and c.count(":") == 2:
+                if c.startswith(f"{m}:") and c.count(":") == 2 and c.split(":")[2] in stats:
                     meas_cols.append((c, f"{m}: {c.split(':')[1]} {c.split(':')[2]}"))
         meas_cols += [(c, f"{c.split(':')[1]} spots: {c.split(':')[2]}") for c in df.columns
                       if c.startswith("spots:") and c.count(":") == 2]

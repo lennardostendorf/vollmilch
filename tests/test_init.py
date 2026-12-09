@@ -124,7 +124,7 @@ def test_wizard_qptiff(project):
     out = project / "config.yaml"
     ui = ScriptedPrompter({"Segmentation": "cells", "Membrane": ["PanCK", "NaKATP"], "leave out": ["Ki67"],
                            "Spot channels": ["CD3"], "Measure markers in": "nucleus + cell + cytoplasm",
-                           "asinh cofactor": "per marker", "Harmony batch": "batch"})
+                           "asinh cofactor": "per marker", "Harmony batch": ["batch"]})
     ans = run_wizard(out, ui, cwd=project)
     # defaults offered: the only image in data/, DAPI, the GeoJSON found next to it
     assert ans["path"] == "data/slide.qptiff" and ans["nuclear_channel"] == "DAPI"
@@ -148,9 +148,47 @@ def test_wizard_qptiff(project):
     assert cfg["embedding"]["batch_key"] == "batch"
     assert cfg["transform"]["background_subtracted"] is False  # default answer
     assert any("then vollmilch cofactors" in m for m in ui.log)
-    # 'none' switches Harmony off
-    run_wizard(project / "c2.yaml", ScriptedPrompter({"Regions": "whole images", "Harmony batch": "none"}), cwd=project)
+    assert not any("Experimental design" in q for q in ui.asked)  # a table exists
+    # nothing ticked switches Harmony off; several columns give a list
+    run_wizard(project / "c2.yaml", ScriptedPrompter({"Regions": "whole images", "Harmony batch": []}), cwd=project)
     assert load_config(project / "c2.yaml")["embedding"]["batch_key"] is None
+    run_wizard(project / "c3.yaml", ScriptedPrompter({"Regions": "whole images", "Harmony batch": ["sample", "batch"]}),
+               cwd=project)
+    assert load_config(project / "c3.yaml")["embedding"]["batch_key"] == ["sample", "batch"]
+
+
+def test_wizard_experimental_design(tmp_path):
+    """No samples.csv: 'Experimental design: yes' writes one next to the config with a row per sample and
+    the named columns (empty), and the Harmony question offers them."""
+    import pandas as pd
+
+    (tmp_path / "img").mkdir()
+    ms.make_qptiff(tmp_path / "img" / "slide.qptiff")
+    (tmp_path / "img" / "samples.csv").unlink()
+    out = tmp_path / "proj" / "config.yaml"
+    out.parent.mkdir()
+    ui = ScriptedPrompter({"Image file": str(tmp_path / "img" / "slide.qptiff"), "Experimental design": "yes",
+                           "Columns": "condition, run", "Harmony batch": ["sample", "run"]})
+    ans = run_wizard(out, ui, cwd=tmp_path)
+    assert ans["design_columns"] == ["condition", "run"]
+    t = pd.read_csv(out.parent / "samples.csv", dtype=str, keep_default_na=False)
+    assert t.columns.tolist() == ["sample", "condition", "run"] and t["sample"].tolist() == ["Biopsy_A", "Biopsy_B"]
+    assert (t[["condition", "run"]] == "").all().all()
+    cfg = load_config(out)
+    assert cfg["samples_table"] == str(out.parent / "samples.csv") and cfg["embedding"]["batch_key"] == ["sample", "run"]
+    assert any("Fill in condition, run" in m for m in ui.log)
+    # a bad column name is asked again
+    answers = iter(["sample, x", "condition"])
+
+    class UI(ScriptedPrompter):
+        def text(self, question, default=None, path=False):
+            return next(answers) if question.startswith("Columns") else super().text(question, default, path)
+
+    (out.parent / "samples.csv").unlink()
+    ui = UI({"Image file": str(tmp_path / "img" / "slide.qptiff"), "Experimental design": "yes"})
+    assert run_wizard(out, ui, cwd=tmp_path)["design_columns"] == ["condition"]
+    assert any("cannot be a column name" in m for m in ui.log)
+    assert load_config(out)["embedding"]["batch_key"] == "sample"  # pre-ticked
 
 
 def test_suggest_cofactor(tmp_path):

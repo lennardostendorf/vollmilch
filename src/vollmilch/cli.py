@@ -129,6 +129,54 @@ def cmd_inspect(a):
         if unknown:
             print(f"WARNING: cofactors for markers that are not channels (check spelling and case): {', '.join(unknown)}")
     src.close()
+    from .pipeline import load_samples_table, samples_table_issues
+
+    st = load_samples_table(cfg)
+    if st is None:
+        print("table       no samples table (`vollmilch samples config.yaml --columns condition,...` writes one)")
+    else:
+        print(f"table       {cfg['samples_table']}: {len(st)} rows, columns {', '.join(st.columns)}")
+        for msg in samples_table_issues(cfg, [r.sample for r in regs]):
+            print(f"WARNING: samples table: {msg}")
+
+
+def set_samples_table(config_path: Path, rel: str) -> None:
+    """Point the config at the samples table, keeping its comments."""
+    from .wizard import set_value
+
+    txt = config_path.read_text(encoding="utf-8")
+    try:
+        txt = set_value(txt, "samples_table", rel)
+    except RuntimeError:  # a hand-written config without the (commented) key
+        txt = f"samples_table: {rel}\n" + txt
+    config_path.write_text(txt, encoding="utf-8")
+
+
+def cmd_samples(a):
+    from .pipeline import samples_table_issues, update_samples_table
+    from .regions import get_regions
+    from .sources import open_source
+
+    cfg = _cfg(a.config)
+    src = open_source(cfg)
+    try:
+        samples = [r.sample for r in get_regions(cfg, src)]
+    finally:
+        src.close()
+    path = Path(cfg["samples_table"]) if cfg.get("samples_table") else Path(a.config).resolve().parent / "samples.csv"
+    try:
+        rows, cols = update_samples_table(path, samples, [c for c in (a.columns or "").split(",") if c.strip()])
+    except ValueError as e:
+        sys.exit(f"vollmilch: {e}")
+    if not cfg.get("samples_table"):
+        set_samples_table(Path(a.config), "samples.csv")
+        print(f"{a.config}: samples_table: samples.csv")
+    print(f"{path}: {len(samples)} sample(s)" + (f"; added rows {', '.join(rows)}" if rows else "")
+          + (f"; added columns {', '.join(cols)}" if cols else ""))
+    for msg in samples_table_issues(_cfg(a.config), samples):
+        print(f"  {msg}")
+    print("  Fill in the columns (one value per sample); they become colour options in the report, can be "
+          "Harmony batch keys (embedding.batch_key) and are carried into every export.")
 
 
 def cmd_segment(a):
@@ -287,6 +335,10 @@ def main(argv=None):
 
     s = add("inspect", cmd_inspect, "show channels, pixel size and samples; check the config")
     s.add_argument("--area", action="store_true", help="also compute region areas")
+
+    s = add("samples", cmd_samples, "write or extend the samples table (samples.csv next to the config): one row per "
+            "sample, columns for the experimental design (condition, patient, ...)")
+    s.add_argument("--columns", help="comma-separated columns to add, e.g. condition,patient,run")
 
     s = add("segment", cmd_segment, "segment every sample and extract features + thumbnails (resumable)")
     s.add_argument("--samples", help="comma-separated sample names")
