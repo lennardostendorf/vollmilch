@@ -75,8 +75,6 @@ th,td{padding:2px 5px;border-bottom:1px solid var(--line);text-align:right;white
 th:first-child,td:first-child{text-align:left}
 th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
 .tablewrap{overflow:auto;max-height:300px}
-#heat td.v{min-width:16px;padding:0;height:16px}
-#heat th.vert{writing-mode:vertical-rl;transform:rotate(180deg);text-align:left;padding:4px 1px;font-weight:500;color:var(--text);height:auto}
 .chrow{display:grid;grid-template-columns:16px 1fr 22px;gap:5px;align-items:center;margin-top:6px}
 .chrow input[type=color]{width:22px;height:18px;padding:0;border:1px solid var(--line);border-radius:3px;background:none}
 .chrow .rng{grid-column:2/4;display:flex;gap:4px;align-items:center}
@@ -147,11 +145,6 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
     <div class="small" style="margin-top:6px">Click a population to plot its cells and gate inside it. Gates are kept in this browser and can be saved as JSON.</div></section>
   <section><h2>Counts per sample<span class="sp"></span><select id="statMode"><option value="pp">% parent</option><option value="pt">% all cells</option><option value="n">count</option></select><button id="bStats" title="CSV with counts and percentages">CSV</button></h2>
     <div class="tablewrap"><table id="stats"></table></div><div id="capNote"></div></section>
-  <section><h2>Mean expression<span class="sp"></span></h2>
-    <div class="row"><label>rows</label><select id="heatBy"></select></div>
-    <div class="row"><label>markers</label><select id="heatGrp"></select></div>
-    <div class="small">Mean asinh value; colours scaled per marker (column) across rows. Uses the shown samples.</div>
-    <div class="tablewrap" style="max-height:420px;margin-top:6px"><table id="heat"></table></div></section>
 </aside>
 </div>
 <div id="help">
@@ -503,7 +496,7 @@ function addGate(g) {
 }
 function changedGates() {
   computeMembership(); computeVisible(); if (S.colorBy === "pop") computeColors();
-  saveLocal(); render(); renderTree(); renderStats(); renderHeat();
+  saveLocal(); render(); renderTree(); renderStats();
 }
 
 // ------------------------------------------------------------------ cells, thumbnails, gallery
@@ -604,7 +597,7 @@ function buildChannelUI() {
   $("chans").insertAdjacentHTML("beforeend", `<div class="small" style="margin-top:6px">${M.thumbs.size} px ≈ ${fmt(M.thumbs.size_um)} µm; ${M.thumbs.n.toLocaleString()} ${UNIT} with thumbnails</div>`);
 }
 
-// ------------------------------------------------------------------ populations panel, stats, heatmap
+// ------------------------------------------------------------------ populations panel, stats
 function renderTree() {
   const ul = $("tree"); ul.innerHTML = "";
   const counts = new Map(); const sc = cats.sample.codes; let all = 0; for (let i = 0; i < N; i++) if (sampleOn[sc[i]]) all++;
@@ -630,7 +623,7 @@ function renderTree() {
   mk(null, 0); for (const {p, depth} of ordered) mk(p, depth + 1);
   $("popNote").textContent = pops.length ? `${pops.length} gate${pops.length > 1 ? "s" : ""}` : "";
 }
-function setParent(id, rerender = true) { S.parent = id; computeVisible(); renderCrumbs(); renderTree(); if (rerender) { render(); renderHeat(); } }
+function setParent(id, rerender = true) { S.parent = id; computeVisible(); renderCrumbs(); renderTree(); if (rerender) render(); }
 function renderCrumbs() {
   const c = $("crumbs"); const chain = []; let p = S.parent ? popById(S.parent) : null; while (p) { chain.unshift(p); p = p.parent ? popById(p.parent) : null; }
   c.innerHTML = "<span class='small'>showing</span> "; const a = document.createElement(chain.length ? "a" : "b"); a.textContent = "All cells"; if (chain.length) a.onclick = () => setParent(null); c.append(a);
@@ -663,27 +656,6 @@ function statsCSV() {
   download(rows.map(r => r.map(csvq).join(",")).join("\n"), `${M.title}_population_counts.csv`, "text/csv");
 }
 const csvq = v => { v = String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
-function renderHeat() {
-  const by = $("heatBy").value, grp = $("heatGrp").value; if (!by || !grp) return;
-  const keys = M.columns.filter(c => c.group === grp).map(c => c.key);
-  let codes, levels, colorsL;
-  if (by === "pop") { levels = ordered.map(({p}) => popPath(p)); codes = deepest; colorsL = ordered.map(({p}) => p.color); }
-  else { const c = cats[by.slice(4)]; levels = c.levels; codes = c.codes; colorsL = levels.map((_, k) => CAT_PAL[k % CAT_PAL.length]); }
-  const G = levels.length; if (!G) { $("heat").innerHTML = "<tr><td class='small'>No gates yet.</td></tr>"; return; }
-  const sums = keys.map(() => new Float64Array(G)), cnt = new Int32Array(G), sc = cats.sample.codes;
-  for (let i = 0; i < N; i++) { const g = codes[i]; if (g < 0 || !visible[i]) continue; cnt[g]++; keys.forEach((k, j) => { const v = cols[k][i]; if (isFinite(v)) sums[j][g] += v; }); }
-  const rowsK = []; for (let g = 0; g < G; g++) if (cnt[g] > 0) rowsK.push(g);
-  const means = keys.map((_, j) => rowsK.map(g => sums[j][g] / cnt[g]));
-  let h = `<tr><th></th><th>n</th>${keys.map(k => `<th class="vert">${esc(colInfo[k].label)}</th>`).join("")}</tr>`;
-  rowsK.slice(0, 80).forEach((g, r) => {
-    h += `<tr><td><span class="sw" style="background:${colorsL[g]}"></span> ${esc(levels[g])}</td><td>${cnt[g].toLocaleString()}</td>`;
-    keys.forEach((k, j) => { const col = means[j], lo = Math.min(...col), hi = Math.max(...col), v = col[r]; const t = hi > lo ? (v - lo) / (hi - lo) : 0.5; const q = Math.round(t * 255) * 3;
-      h += `<td class="v" title="${esc(colInfo[k].label)}: ${fmt(v)}" style="background:rgb(${VIR_LUT[q]},${VIR_LUT[q + 1]},${VIR_LUT[q + 2]})"></td>`; });
-    h += "</tr>";
-  });
-  $("heat").innerHTML = h;
-}
-
 // ------------------------------------------------------------------ persistence
 function gatesJSON() { return {format: "vollmilch-gates", version: 1, report_id: M.report_id, report_title: M.title, saved: new Date().toISOString(),
   populations: pops.map(p => { const o = {id: p.id, name: p.name, parent: p.parent || null, x: p.x, y: p.y, logx: !!p.logx, logy: !!p.logy, type: p.type, color: p.color};
@@ -696,6 +668,11 @@ function loadGates(g) {
 function download(text, name, type) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name.replace(/[^\w.\-]+/g, "_"); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
 
 // ------------------------------------------------------------------ UI setup
+// the uncorrected Leiden column whose resolution is closest to 1 ("leiden 1.0 all"), else any Leiden column
+function defaultLeiden() {
+  const resOf = k => { const m = /^leiden (?:harmony )?([0-9.eE+-]+) /.exec(k); return m ? Math.abs(Math.log(parseFloat(m[1]) || 1)) : 99; };
+  return Object.keys(cats).filter(k => k.startsWith("leiden")).sort((a, b) => (a.startsWith("leiden harmony") - b.startsWith("leiden harmony")) || (resOf(a) - resOf(b)))[0] || null;
+}
 function setAxes(x, y, lx = false, ly = false) { S.x = x; S.y = y; S.logx = lx; S.logy = ly; $("xSel").value = x; $("ySel").value = y; $("xLog").checked = lx; $("yLog").checked = ly; render(); }
 function fillFeatureSelect(sel) {
   const groups = new Map(); for (const c of M.columns) { if (!groups.has(c.group)) groups.set(c.group, []); groups.get(c.group).push(c); }
@@ -741,21 +718,12 @@ function setupUI() {
     download(rows.map(r => r.map(csvq).join(",")).join("\n"), `${M.title}_classes_viewer.csv`, "text/csv"); };
   $("bHelp").onclick = () => { const h = $("help"); h.style.display = h.style.display === "block" ? "none" : "block"; };
   $("statMode").onchange = renderStats; $("bStats").onclick = statsCSV;
-  $("heatBy").innerHTML = `<option value="pop">Population (deepest gate)</option>` + Object.keys(cats).filter(k => k !== "image").map(k => `<option value="cat:${esc(k)}">${esc(k)}</option>`).join("");
-  const mg = [...new Set(M.columns.filter(c => c.group.startsWith("Markers")).map(c => c.group))];
-  $("heatGrp").innerHTML = mg.map(g => `<option>${esc(g)}</option>`).join("");
-  // default: the uncorrected Leiden column whose resolution is closest to 1 ("leiden 1.0 all"), else any Leiden column
-  const leidenKeys = Object.keys(cats).filter(k => k.startsWith("leiden"));
-  const resOf = k => { const m = /^leiden (?:harmony )?([0-9.eE+-]+) /.exec(k); return m ? Math.abs(Math.log(parseFloat(m[1]) || 1)) : 99; };
-  const firstLeiden = [...leidenKeys].sort((a, b) => (a.startsWith("leiden harmony") - b.startsWith("leiden harmony")) || (resOf(a) - resOf(b)))[0];
-  if (firstLeiden) $("heatBy").value = "cat:" + firstLeiden;
-  $("heatBy").onchange = renderHeat; $("heatGrp").onchange = renderHeat;
   $("bRandom").onclick = () => { const rows = []; for (let i = 0; i < N; i++) if (visible[i]) rows.push(i); const pn = S.parent ? popById(S.parent).name : "all cells"; showCells(rows, `Random cells of ${pn}`); };
   for (const id of ["outSel", "tileSel", "gamma", "spotChk"]) $(id).addEventListener("input", renderGallery);
   $("galN").onchange = () => showCells(galleryRows, $("info").textContent);
   window.addEventListener("resize", () => { clearTimeout(window._rt); window._rt = setTimeout(render, 120); });
 }
-function afterSamples() { computeVisible(); render(); renderTree(); renderStats(); renderHeat(); }
+function afterSamples() { computeVisible(); render(); renderTree(); renderStats(); }
 
 // ------------------------------------------------------------------ main
 (async function main() {
@@ -796,7 +764,7 @@ function afterSamples() { computeVisible(); render(); renderTree(); renderStats(
     if (emb) { S.x = emb.key; S.y = emb.key.replace(/_1$/, "_2"); $("embSel").value = emb.key; }
     else if (mk.length > 1) { S.x = mk[0].key; S.y = mk[1].key; } else { S.x = "x_um"; S.y = "y_um"; }
     $("xSel").value = S.x; $("ySel").value = S.y;
-    computeMembership(); computeVisible(); computeColors(); renderCrumbs(); renderTree(); renderStats(); renderHeat();
+    computeMembership(); computeVisible(); computeColors(); renderCrumbs(); renderTree(); renderStats();
     $("loading").style.display = "none"; render();
   } catch (e) { $("loading").innerHTML = `<div>Could not load this report.</div><div class="small">${esc(e.message)}</div><div class="small">Use a current Chrome, Edge, Firefox or Safari (16.4+).</div>`; console.error(e); }
 })();

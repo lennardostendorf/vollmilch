@@ -187,7 +187,7 @@ Re-embed a gated population (e.g. only immune cells, with immune markers):
 vollmilch embed config.yaml --gates gates.json --population Immune --markers CD3,CD4,CD8,CD20,CD68 --report
 ```
 
-Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …), and each resolution as a colour/heatmap option: `leiden 1.0 all`, `leiden harmony 0.5 Immune`, … The heatmap starts with the uncorrected resolution closest to 1.
+Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …), and each resolution as a colour option: `leiden 1.0 all`, `leiden harmony 0.5 Immune`, …
 
 ## Viewer
 
