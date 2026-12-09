@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .embed import cofactor, leiden_columns, marker_names
-from .gating import _cluster_strings, evaluate_gates, load_gates, population_path, viewer_features
+from .gating import _cluster_strings, apply_gates, load_gates, population_path
 
 log = logging.getLogger("vollmilch")
 
@@ -54,8 +54,7 @@ def cell_metadata(cfg, df, markers, embs, gates_path=None) -> pd.DataFrame:
         for col, r, harmony in leiden_columns(e):
             meta[leiden_meta_name(name, r, harmony)] = _cluster_strings(e[col])
     if gates_path:
-        vals, _, _ = viewer_features(df, cfg, embs)
-        member, pops, best = evaluate_gates(vals, load_gates(gates_path))
+        _, _, member, pops, best = apply_gates(cfg, df, load_gates(gates_path), embs)
         names = np.array(["none"] + [p["name"] for p in pops], dtype=object)
         paths = np.array(["none"] + [population_path(pops, i) for i in range(len(pops))], dtype=object)
         meta["population"], meta["population_path"] = names[best + 1], paths[best + 1]

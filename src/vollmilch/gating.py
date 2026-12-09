@@ -2,7 +2,12 @@
 
 `viewer_features` builds the exact values the HTML viewer plots (float32, 4 significant
 digits); `evaluate_gates` applies a gates JSON saved from the viewer with the same
-arithmetic as the viewer's JavaScript, so populations agree cell by cell."""
+arithmetic as the viewer's JavaScript, so populations agree cell by cell.
+
+Gate types: `rect` and `polygon` on two plotted features (x, y); `category`, the cells whose
+value in a viewer category (a Leiden column such as "leiden 1.0 all", the sample, ...) is one of
+`levels` (made by the viewer's "Clusters -> gates"); `union`, any of its `parts` (populations
+merged by giving them the same name)."""
 from __future__ import annotations
 
 import json
@@ -150,7 +155,18 @@ def in_polygon(px, py, verts) -> np.ndarray:
     return inside & np.isfinite(px) & np.isfinite(py)
 
 
-def gate_mask(values: pd.DataFrame, gate: dict) -> np.ndarray:
+def gate_mask(values: pd.DataFrame, gate: dict, cats: dict | None = None) -> np.ndarray:
+    if gate["type"] == "category":
+        key = gate["key"]
+        if not cats or key not in cats:
+            raise KeyError(f"gate category {key!r} not available (embedding missing or re-named? Leiden columns "
+                           "come from `vollmilch embed`)")
+        return np.isin(np.asarray(cats[key]).astype(str), [str(v) for v in gate.get("levels", [])])
+    if gate["type"] == "union":
+        m = np.zeros(len(values), bool)
+        for part in gate.get("parts", []):
+            m |= gate_mask(values, part, cats)
+        return m
     x = _axis(values, gate["x"], gate.get("logx", False))
     y = _axis(values, gate["y"], gate.get("logy", False))
     if gate["type"] == "rect":
@@ -182,14 +198,15 @@ def tree_order(pops: list[dict]) -> list[dict]:
     return out
 
 
-def evaluate_gates(values: pd.DataFrame, gates: dict):
-    """Returns (membership dict id->bool array, ordered populations, deepest population index per cell (-1 = none))."""
+def evaluate_gates(values: pd.DataFrame, gates: dict, cats: dict | None = None):
+    """Returns (membership dict id->bool array, ordered populations, deepest population index per cell (-1 = none)).
+    `cats` (from viewer_features) is needed for category gates."""
     pops = tree_order(gates.get("populations", []))
     member = {}
     n = len(values)
     for p in pops:
         parent = member[p["parent"]] if p.get("parent") else np.ones(n, bool)
-        member[p["id"]] = parent & gate_mask(values, p)
+        member[p["id"]] = parent & gate_mask(values, p, cats)
     best = np.full(n, -1)
     best_depth = np.full(n, -1)
     for i, p in enumerate(pops):
@@ -207,3 +224,43 @@ def population_path(pops, i, sep="/"):
         p = byid[p["parent"]]
         parts.append(p["name"])
     return sep.join(reversed(parts))
+
+
+def _category_parts(gate: dict):
+    if gate.get("type") == "category":
+        yield gate
+    for part in gate.get("parts", []) if gate.get("type") == "union" else []:
+        yield from _category_parts(part)
+
+
+def clusters_created(cfg, embeddings: dict) -> dict[str, str]:
+    """{viewer category of a Leiden column: when its embedding was computed}; embeddings written
+    before vollmilch recorded the time are left out."""
+    out = {}
+    for name, e in (embeddings or {}).items():
+        try:
+            created = json.loads((cfg.out / "embeddings" / f"{name}.json").read_text()).get("created")
+        except (OSError, ValueError, AttributeError):
+            created = None
+        if created:
+            for _, r, harmony in leiden_columns(e):
+                out[leiden_key(name, r, harmony)] = created
+    return out
+
+
+def apply_gates(cfg, df: pd.DataFrame, gates: dict, embeddings: dict | None = None):
+    """viewer_features + evaluate_gates, with a warning for cluster gates made on clusters that have
+    been computed again since (their numbers may now name other cells).
+    Returns (values, column descriptors, membership, ordered populations, deepest population per cell)."""
+    if embeddings is None:
+        embeddings = load_embeddings(cfg)
+    vals, desc, cats = viewer_features(df, cfg, embeddings)
+    created = clusters_created(cfg, embeddings)
+    stale = sorted({g["key"] for p in gates.get("populations", []) for g in _category_parts(p)
+                    if g.get("created") and created.get(g["key"]) and g["created"] != created[g["key"]]})
+    for key in stale:
+        log.warning("gates on %r were made on clusters computed at another time than the current ones (%s): "
+                    "after `vollmilch embed` ran again, cluster numbers may name other cells; check these gates",
+                    key, created[key])
+    member, pops, best = evaluate_gates(vals, gates, cats)
+    return vals, desc, member, pops, best

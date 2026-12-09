@@ -199,7 +199,7 @@ def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_
     outd = cfg.out / "embeddings"
     outd.mkdir(parents=True, exist_ok=True)
     res.to_parquet(outd / f"{name}.parquet", index=False)
-    meta = {"name": name, "n_cells": n, "n_embedded": int(len(sub)), "features": feat_names,
+    meta = {"name": name, "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "n_cells": n, "n_embedded": int(len(sub)), "features": feat_names,
             "batch_key": bk if len(variants) > 1 else None, "n_pcs": k,
             "leiden_columns": leiden_cols,
             "params": {**{kk: ec.get(kk) for kk in ("n_neighbors", "seed", "compartment", "stat")},

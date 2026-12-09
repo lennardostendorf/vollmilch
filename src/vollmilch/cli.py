@@ -160,7 +160,7 @@ def cmd_pixels(a):
 
 def cmd_embed(a):
     from .embed import run_embedding
-    from .gating import evaluate_gates, load_embeddings, load_gates, viewer_features
+    from .gating import apply_gates, load_gates
     from .pipeline import load_cells, setup_logging
     from .regions import safe_name
 
@@ -171,8 +171,7 @@ def cmd_embed(a):
     if a.population:
         if not a.gates:
             sys.exit("--population needs --gates")
-        vals, _, _ = viewer_features(df, cfg, load_embeddings(cfg))
-        member, pops, _ = evaluate_gates(vals, load_gates(a.gates))
+        _, _, member, pops, _ = apply_gates(cfg, df, load_gates(a.gates))
         sel = [p for p in pops if p["name"] == a.population]
         if not sel:
             sys.exit(f"population {a.population!r} not found; available: {[p['name'] for p in pops]}")

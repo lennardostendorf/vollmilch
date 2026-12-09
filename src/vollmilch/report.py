@@ -16,7 +16,7 @@ import pandas as pd
 from PIL import Image
 
 from . import __version__
-from .gating import load_embeddings, load_gates, viewer_features
+from .gating import clusters_created, load_embeddings, load_gates, viewer_features
 from .pipeline import completed_samples, load_cells, sample_meta, sample_seed
 
 log = logging.getLogger("vollmilch")
@@ -205,6 +205,7 @@ def build_report(cfg, out_path: Path | None = None, gates_path=None, title=None)
         "title": title or rc.get("title") or cfg.get("project") or "vollmilch",
         "report_id": rid, "created": time.strftime("%Y-%m-%d %H:%M"), "version": __version__,
         "n": n, "n_total": int(len(df)), "columns": desc, "categories": cat_meta, "samples": smeta,
+        "clusters_created": clusters_created(cfg, embs),
         "embeddings": emb_meta, "thumbs": thumb_meta, "blob": blob.index,
         "thumb_blob": tblob.index if tblob else None, "gates": gates,
         "segmentation_mode": cfg["segmentation"]["mode"],

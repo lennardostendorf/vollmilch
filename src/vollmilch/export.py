@@ -12,7 +12,7 @@ import pandas as pd
 from scipy import ndimage as ndi
 
 from .embed import marker_names
-from .gating import evaluate_gates, load_embeddings, load_gates, population_path, viewer_features
+from .gating import apply_gates, load_embeddings, load_gates, population_path
 from .pipeline import load_cells, read_labels, sample_meta
 
 log = logging.getLogger("vollmilch")
@@ -83,8 +83,7 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
     gates = load_gates(gates_path)
     df = load_cells(cfg, samples)
     embs = load_embeddings(cfg)
-    vals, desc, _ = viewer_features(df, cfg, embs)
-    member, pops, best = evaluate_gates(vals, gates)
+    _, _, member, pops, best = apply_gates(cfg, df, gates, embs)
     out_dir = Path(out_dir) if out_dir else cfg.out / "export" / Path(gates_path).stem
     out_dir.mkdir(parents=True, exist_ok=True)
 
