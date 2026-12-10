@@ -40,8 +40,10 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0}
 #crumbs{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 #crumbs a{color:var(--acc);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 #crumbs b{font-weight:600}
-#plotwrap{position:relative;flex:1 1 60%;min-height:260px;background:#fff}
-#plotwrap canvas{position:absolute;inset:0;width:100%;height:100%}
+#plotwrap{position:relative;flex:1 1 60%;min-height:260px;background:#fff;overflow:hidden}
+#plotwrap.split{overflow-y:auto}
+#plotInner{position:relative;width:100%;height:100%}
+#plotwrap canvas{position:absolute;left:0;top:0;width:100%;height:100%}
 #overlay{cursor:crosshair}
 #tooltip{position:absolute;pointer-events:none;background:rgba(43,52,65,.94);color:#fff;padding:5px 7px;border-radius:5px;font-size:11.5px;display:none;white-space:nowrap;z-index:3}
 #gbar{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--panel);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
@@ -108,10 +110,12 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
     <div class="row" id="embRow"><label>UMAP</label><select id="embSel"></select><button id="bUmap">show</button></div>
     <div class="row"><button id="bSpatial" title="x/y position in µm, QuPath orientation">Spatial</button><button id="bSwap" title="Swap axes">Swap X/Y</button>
       <label class="chk" title="Axis range: robust (0.1–99.9 percentile) or full"><input type="checkbox" id="fullRange">full range</label></div>
+    <div class="row" title="One plot per group, two side by side, the rest below (scroll). Marker and UMAP axes share one range; in Spatial each plot fits its own cells. Gates drawn in any plot apply to all cells."><label>split by</label><select id="splitSel"></select></div>
+    <div class="small" id="splitNote"></div>
   </section>
   <section><h2>Colour</h2>
     <div class="row"><select id="colSel"></select></div>
-    <div class="row"><label>size</label><input type="range" id="ptSize" min="0.5" max="16" step="0.5" value="2"><span id="ptSizeV" class="small" style="width:30px;text-align:right"></span>
+    <div class="row"><label>size</label><input type="range" id="ptSize" min="0.5" max="16" step="0.5" value="2"><span id="ptSizeV" class="small" style="width:40px;text-align:right;white-space:nowrap"></span>
       <label class="chk" title="Scale dot size with the number of cells plotted"><input type="checkbox" id="ptAuto" checked>auto</label></div>
     <div class="row"><label>alpha</label><input type="range" id="ptAlpha" min="0.05" max="1" step="0.05" value="0.6"><span id="ptAlphaV" class="small" style="width:30px;text-align:right">0.6</span></div>
     <div class="legend" id="legend"></div>
@@ -132,7 +136,7 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
     <span class="sp" style="flex:1"></span>
     <span id="crumbs"></span>
   </div>
-  <div id="plotwrap"><canvas id="plot"></canvas><canvas id="overlay"></canvas><div id="tooltip"></div></div>
+  <div id="plotwrap"><div id="plotInner"><canvas id="plot"></canvas><canvas id="overlay"></canvas><div id="tooltip"></div></div></div>
   <div id="gbar"><span id="info">Click a point or drag a box to see cells.</span><span class="sp"></span>
     <button id="bRandom" title="Random cells (with thumbnails) of the population shown in the plot">Random cells of shown population</button>
     <select id="galN"><option>48</option><option selected>96</option><option>200</option><option>400</option></select></div>
@@ -153,6 +157,7 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
   <h3>vollmilch viewer</h3>
   <p><b>Gating.</b> Choose X and Y, pick <i>Rectangle gate</i> or <i>Polygon gate</i>, and draw. A new gate is a child of the population currently shown (breadcrumb, top right). Click a population on the right to show its cells and gate further inside it. Rectangle edges dragged onto the plot border are open-ended.</p>
   <p>Gates on UMAP axes work, but only cells that were part of the embedding have UMAP coordinates.</p>
+  <p><b>Split by.</b> <i>split by</i> (Plot) draws one plot per sample, condition, Leiden cluster, population, …: two side by side, the rest below (scroll the plot area; at most 24). Marker and UMAP axes share one range so the plots compare directly; in <i>Spatial</i> each plot fits its own cells. A gate drawn in any of the plots is an ordinary gate on all cells; its label shows the count in each plot. A box selects the cells of that plot only.</p>
   <p><b>Cluster gates.</b> <i>Clusters → gates</i> (Populations) adds one gate per Leiden cluster (or other group) inside the population shown; gate inside them as in any population. Rename a population to the name of another one with the same parent to merge them: clusters become one gate with both clusters, drawn gates (also on different axes) one population that holds the cells of either. Running <span class="kbd">vollmilch embed</span> again renumbers clusters; <span class="kbd">vollmilch export</span> warns when gates were made on older clusters.</p>
   <p><b>Cells.</b> In <i>Select</i> mode click a point to inspect it or drag a box to show the cells in it (only cells with stored thumbnails can be shown). Click a tile to highlight that cell in the plot.</p>
   <p><b>Thumbnails.</b> Switch channels on/off, choose colours and set the black (left) and white (right) points. Outlines show the nucleus and the cell of the centred object.</p>
@@ -196,7 +201,7 @@ let objId, T = null, TO = null, thumbRows = null, thumbOfRow = null;
 // ------------------------------------------------------------------ state
 const S = {
   x: null, y: null, logx: false, logy: false, full: false,
-  parent: null, colorBy: "cat:sample", size: 2, autoSize: true, alpha: 0.6,
+  parent: null, colorBy: "cat:sample", split: "", size: 2, autoSize: true, alpha: 0.6,
   samples: null, mode: "select", highlight: -1, hover: -1, panel: -1, selected: [],
 };
 let pops = [];             // {id,name,parent,x,y,logx,logy,type,vertices|x0..y1,color}
@@ -267,35 +272,103 @@ function computeVisible() {
   for (let i = 0; i < N; i++) if (sampleOn[sc[i]] && (!par || par[i])) visible[i] = 1;
 }
 
-// ------------------------------------------------------------------ plotting
+// ------------------------------------------------------------------ plotting: one panel, or one per group ("split by")
 const plot = $("plot"), ov = $("overlay"), pctx = plot.getContext("2d"), octx = ov.getContext("2d");
-let W = 0, H = 0, DPR = 1;
-const MG = {l: 58, r: 14, t: 12, b: 42};
-let R = {x0: 0, x1: 1, y0: 0, y1: 1}, XV = null, YV = null, grid = null;
+let W = 0, H = 0, DPR = 1;  // W, H: the whole canvas (all panels), CSS px
+const MG = {l: 58, r: 14, t: 12, b: 42}, TITLE = 20, SPLIT_MAX = 24, PANEL_MIN_W = 340, PANEL_MIN_H = 260, MAX_PIXELS = 24e6;
+let XV = null, YV = null, grid = null, PX = null, PY = null, cellPanel = null;
+let PANELS = [], PAN = null;  // panels {ox, oy, w, h, m, R, label, color, n, shown, row, col}; PAN: the one the transforms use
+let gateCounts = new Map();   // gate id -> cells per panel
 const isSpatial = () => S.x === "x_um" && S.y === "y_um";
+const pL = p => p.ox + p.m.l, pR = p => p.ox + p.w - p.m.r, pT = p => p.oy + p.m.t, pB = p => p.oy + p.h - p.m.b;
+const sx = v => pL(PAN) + (v - PAN.R.x0) / (PAN.R.x1 - PAN.R.x0) * (pR(PAN) - pL(PAN));
+const sy = v => isSpatial() ? pT(PAN) + (v - PAN.R.y0) / (PAN.R.y1 - PAN.R.y0) * (pB(PAN) - pT(PAN))
+  : pB(PAN) - (v - PAN.R.y0) / (PAN.R.y1 - PAN.R.y0) * (pB(PAN) - pT(PAN));
+const dx = s => PAN.R.x0 + (s - pL(PAN)) / (pR(PAN) - pL(PAN)) * (PAN.R.x1 - PAN.R.x0);
+const dy = s => isSpatial() ? PAN.R.y0 + (s - pT(PAN)) / (pB(PAN) - pT(PAN)) * (PAN.R.y1 - PAN.R.y0)
+  : PAN.R.y0 + (pB(PAN) - s) / (pB(PAN) - pT(PAN)) * (PAN.R.y1 - PAN.R.y0);
+const panelAt = (x, y) => PANELS.findIndex(p => x >= pL(p) && x <= pR(p) && y >= pT(p) && y <= pB(p));
+const inPlot = (x, y) => panelAt(x, y) >= 0;
 
 function quant(sorted, q) { if (!sorted.length) return NaN; const p = (sorted.length - 1) * q, a = Math.floor(p), b = Math.ceil(p); return sorted[a] + (sorted[b] - sorted[a]) * (p - a); }
-function computeRange() {
-  XV = axisVals(S.x, S.logx); YV = axisVals(S.y, S.logy);
-  const xs = [], ys = []; let cnt = 0; for (let i = 0; i < N; i++) if (visible[i]) cnt++;
-  const step = Math.max(1, Math.floor(cnt / 60000)); let k = 0;
-  for (let i = 0; i < N; i++) if (visible[i]) { if ((k++ % step) === 0) { const x = XV[i], y = YV[i]; if (isFinite(x) && isFinite(y)) { xs.push(x); ys.push(y); } } }
+// padded axis range of the plotted values of these cells (robust 0.1-99.9 %, full range in Spatial or with "full range")
+function extent(rows) {
+  const xs = [], ys = [], step = Math.max(1, Math.floor(rows.length / 60000));
+  for (let k = 0; k < rows.length; k += step) { const i = rows[k], x = XV[i], y = YV[i]; if (isFinite(x) && isFinite(y)) { xs.push(x); ys.push(y); } }
   xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
   const q = (S.full || isSpatial()) ? 0 : 0.001;
   let x0 = quant(xs, q), x1 = quant(xs, 1 - q), y0 = quant(ys, q), y1 = quant(ys, 1 - q);
   if (!isFinite(x0)) { x0 = 0; x1 = 1; } if (!isFinite(y0)) { y0 = 0; y1 = 1; }
   if (x1 <= x0) { x0 -= 0.5; x1 += 0.5; } if (y1 <= y0) { y0 -= 0.5; y1 += 0.5; }
-  const px = (x1 - x0) * 0.04, py = (y1 - y0) * 0.04; x0 -= px; x1 += px; y0 -= py; y1 += py;
-  if (isSpatial()) { // equal aspect
-    const pw = W - MG.l - MG.r, ph = H - MG.t - MG.b, ux = (x1 - x0) / pw, uy = (y1 - y0) / ph, u = Math.max(ux, uy);
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2; x0 = cx - u * pw / 2; x1 = cx + u * pw / 2; y0 = cy - u * ph / 2; y1 = cy + u * ph / 2;
-  }
-  R = {x0, x1, y0, y1};
+  const px = (x1 - x0) * 0.04, py = (y1 - y0) * 0.04;
+  return {x0: x0 - px, x1: x1 + px, y0: y0 - py, y1: y1 + py};
 }
-const sx = v => MG.l + (v - R.x0) / (R.x1 - R.x0) * (W - MG.l - MG.r);
-const sy = v => isSpatial() ? MG.t + (v - R.y0) / (R.y1 - R.y0) * (H - MG.t - MG.b) : H - MG.b - (v - R.y0) / (R.y1 - R.y0) * (H - MG.t - MG.b);
-const dx = s => R.x0 + (s - MG.l) / (W - MG.l - MG.r) * (R.x1 - R.x0);
-const dy = s => isSpatial() ? R.y0 + (s - MG.t) / (H - MG.t - MG.b) * (R.y1 - R.y0) : R.y0 + (H - MG.b - s) / (H - MG.t - MG.b) * (R.y1 - R.y0);
+function fitAspect(R, p) {  // equal aspect (Spatial): widen the range to the panel's plot area
+  const pw = p.w - p.m.l - p.m.r, ph = p.h - p.m.t - p.m.b, u = Math.max((R.x1 - R.x0) / pw, (R.y1 - R.y0) / ph);
+  const cx = (R.x0 + R.x1) / 2, cy = (R.y0 + R.y1) / 2;
+  return {x0: cx - u * pw / 2, x1: cx + u * pw / 2, y0: cy - u * ph / 2, y1: cy + u * ph / 2};
+}
+// "split by": the group of every cell and the groups' names and colours; null = one plot
+function splitGroups() {
+  if (S.split === "pop") {
+    const groups = ordered.map(({p}) => ({label: popPath(p), color: p.color})), none = groups.length;
+    groups.push({label: "not gated", color: "#bec2ca"});
+    return {code: i => deepest[i] >= 0 ? deepest[i] : none, groups};
+  }
+  const c = S.split && cats[S.split.slice(4)];
+  return c ? {code: i => c.codes[i], groups: c.levels.map((l, k) => ({label: l, color: CAT_PAL[k % CAT_PAL.length]}))} : null;
+}
+// panels, their sizes and axis ranges; W and H. At most 2 panels per row, the rest below (the plot area scrolls).
+function layoutPanels() {
+  const wrap = $("plotwrap"), sg = splitGroups();
+  let cnt = null, used = [];
+  if (sg) {
+    cnt = new Int32Array(sg.groups.length);
+    for (let i = 0; i < N; i++) if (visible[i]) cnt[sg.code(i)]++;
+    used = [...cnt.keys()].filter(g => cnt[g] > 0)
+      .sort((a, b) => (sg.groups[a].label === "NA" || sg.groups[a].label === "not gated") - (sg.groups[b].label === "NA" || sg.groups[b].label === "not gated"));
+  }
+  const split = used.length > 1;
+  wrap.classList.toggle("split", split);
+  const VW = wrap.clientWidth, VH = wrap.clientHeight;
+  cellPanel = new Int16Array(N).fill(-1);
+  if (!split) {
+    PANELS = [{ox: 0, oy: 0, w: VW, h: VH, m: MG, label: null, row: 0, col: 0}];
+    for (let i = 0; i < N; i++) if (visible[i]) cellPanel[i] = 0;
+    $("splitNote").textContent = S.split && used.length === 1 ? `only one group: ${sg.groups[used[0]].label}` : "";
+  } else {
+    const shown = used.slice(0, SPLIT_MAX), pidx = new Int16Array(sg.groups.length).fill(-1);
+    shown.forEach((g, k) => { pidx[g] = k; });
+    for (let i = 0; i < N; i++) if (visible[i]) cellPanel[i] = pidx[sg.code(i)];
+    const ncol = VW >= 2 * PANEL_MIN_W ? 2 : 1, pw = Math.floor(VW / ncol), m = {...MG, t: MG.t + TITLE};
+    PANELS = shown.map((g, k) => ({ox: (k % ncol) * pw, oy: 0, w: pw, h: 0, m, label: sg.groups[g].label,
+                                   color: sg.groups[g].color, n: cnt[g], row: Math.floor(k / ncol), col: k % ncol}));
+    $("splitNote").textContent = used.length > SPLIT_MAX ? `${SPLIT_MAX} of ${used.length} groups shown` : `${used.length} groups`;
+  }
+  // cells per panel, then the axis ranges: shared, except Spatial with several panels (each fits its own cells)
+  const rows = PANELS.map(() => []), all = [];
+  for (let i = 0; i < N; i++) { const k = cellPanel[i]; if (k >= 0) { rows[k].push(i); all.push(i); } }
+  const R0 = split && isSpatial() ? null : extent(all);
+  PANELS.forEach((p, k) => { p.R = R0 ? {...R0} : extent(rows[k]); p.shown = 0; });
+  if (split) {  // heights: 3:4 for features, the data's aspect in Spatial; rows share the tallest; never taller than the view
+    const hmax = Math.max(PANEL_MIN_H, VH);
+    for (const p of PANELS) {
+      const iw = p.w - p.m.l - p.m.r, ih = isSpatial() ? iw * (p.R.y1 - p.R.y0) / (p.R.x1 - p.R.x0) : 0.75 * p.w - p.m.t - p.m.b;
+      p.h = Math.round(Math.min(hmax, Math.max(PANEL_MIN_H, ih + p.m.t + p.m.b)));
+    }
+    const nrow = PANELS[PANELS.length - 1].row + 1;
+    // marker / UMAP axes: rows that leave the view half empty grow, up to square panels
+    const fill = isSpatial() ? 0 : Math.min(PANELS[0].w, Math.floor(VH / nrow));
+    let y = 0;
+    for (let r = 0; r < nrow; r++) {
+      const inRow = PANELS.filter(p => p.row === r), h = Math.max(fill, ...inRow.map(p => p.h));
+      for (const p of inRow) { p.h = h; p.oy = y; }
+      y += h;
+    }
+    W = VW; H = y;
+  } else { W = VW; H = VH; }
+  if (isSpatial()) for (const p of PANELS) p.R = fitAspect(p.R, p);
+}
 
 let colR, colG, colB, colorScale = null;
 function computeColors() {
@@ -328,17 +401,24 @@ function niceTicks(a, b, n = 6) {
   const step = (r < 1.5 ? 1 : r < 3 ? 2 : r < 7 ? 5 : 10) * mag; const out = [];
   for (let v = Math.ceil(a / step) * step; v <= b + 1e-12; v += step) out.push(+v.toFixed(12)); return out;
 }
+function ellipsize(ctx, s, w) { if (ctx.measureText(s).width <= w) return s; while (s.length > 1 && ctx.measureText(s + "…").width > w) s = s.slice(0, -1); return s + "…"; }
 function render() {
-  const rect = plot.getBoundingClientRect(); DPR = window.devicePixelRatio || 1;
-  W = rect.width; H = rect.height; if (W < 10 || H < 10) return;
-  for (const c of [plot, ov]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
-  computeRange();
+  if (!visible) return;
+  XV = axisVals(S.x, S.logx); YV = axisVals(S.y, S.logy);
+  layoutPanels(); if (W < 10 || H < 10) return;
+  DPR = Math.max(1, Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_PIXELS / (W * H))));  // tall split views: fewer device pixels
+  $("plotInner").style.height = H + "px";
+  for (const c of [plot, ov]) { c.style.width = W + "px"; c.style.height = H + "px"; c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
   const w = plot.width, h = plot.height, img = pctx.createImageData(w, h), d = img.data;
   for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = 255; }
   // dot size: manual, or automatic from the number of cells plotted and the plot area
   if (S.autoSize) {
-    let cnt = 0; for (let i = 0; i < N; i++) if (visible[i] && isFinite(XV[i]) && isFinite(YV[i])) cnt++;
-    const area = (W - MG.l - MG.r) * (H - MG.t - MG.b);
+    // split view: as dense as the fullest panel; with a shared range at least half of all cells (small groups
+    // sit in a corner of the shared range, so their own count would give blobs)
+    const per = new Int32Array(PANELS.length); let tot = 0;
+    for (let i = 0; i < N; i++) if (cellPanel[i] >= 0 && isFinite(XV[i]) && isFinite(YV[i])) { per[cellPanel[i]]++; tot++; }
+    const cnt = PANELS.length === 1 ? tot : Math.max(...per, isSpatial() ? 0 : tot / 2);
+    const area = (pR(PANELS[0]) - pL(PANELS[0])) * (pB(PANELS[0]) - pT(PANELS[0]));
     S.size = Math.max(1.5, Math.min(12, Math.round(2 * 0.45 * Math.sqrt(area / Math.max(cnt, 1))) / 2));
     $("ptSize").value = S.size;
   }
@@ -348,16 +428,17 @@ function render() {
   const mdx = [], mdy = [], c0 = (s - 1) / 2, r2 = (s / 2) ** 2 + (s > 3 ? 0.25 : 1);
   for (let yy = 0; yy < s; yy++) for (let xx = 0; xx < s; xx++) if ((xx - c0) ** 2 + (yy - c0) ** 2 <= r2) { mdx.push(xx); mdy.push(yy); }
   const nm = mdx.length;
-  const gx0 = Math.round(MG.l * DPR), gx1 = Math.round((W - MG.r) * DPR), gy0 = Math.round(MG.t * DPR), gy1 = Math.round((H - MG.b) * DPR);
+  const clip = PANELS.map(p => [Math.round(pL(p) * DPR), Math.round(pR(p) * DPR), Math.round(pT(p) * DPR), Math.round(pB(p) * DPR)]);
   const GS = 6, gw = Math.ceil(W / GS) + 1, gh = Math.ceil(H / GS) + 1;
   const head = new Int32Array(gw * gh).fill(-1), next = new Int32Array(N).fill(-1);
-  let shown = 0;
+  PX = new Float32Array(N).fill(NaN); PY = new Float32Array(N).fill(NaN);
   for (let k = 0; k < N; k++) {
-    const i = drawOrder[k]; if (!visible[i]) continue;
+    const i = drawOrder[k], pi = cellPanel[i]; if (pi < 0) continue;
     const x = XV[i], y = YV[i]; if (!(isFinite(x) && isFinite(y))) continue;
+    PAN = PANELS[pi]; const [gx0, gx1, gy0, gy1] = clip[pi];
     const X = sx(x), Y = sy(y); const px = Math.round(X * DPR) - half, py = Math.round(Y * DPR) - half;
     if (px + s <= gx0 || px >= gx1 || py + s <= gy0 || py >= gy1) continue;
-    shown++;
+    PAN.shown++; PX[i] = X; PY[i] = Y;
     const r = colR[i], g = colG[i], b = colB[i];
     for (let m = 0; m < nm; m++) {
       const xx = px + mdx[m], yy = py + mdy[m];
@@ -369,19 +450,39 @@ function render() {
   }
   pctx.putImageData(img, 0, 0);
   grid = {head, next, gw, gh, GS};
-  // axes
+  // gate labels count the cells of each panel
+  gateCounts = new Map();
+  for (const {p} of gatesForView()) {
+    const m = memb.get(p.id), c = new Int32Array(PANELS.length);
+    if (m) for (let i = 0; i < N; i++) if (m[i] && cellPanel[i] >= 0) c[cellPanel[i]]++;
+    gateCounts.set(p.id, c);
+  }
+  // axes, per panel; axis titles only along the bottom and left edge of the grid
+  const split = PANELS[0].label !== null;
   pctx.save(); pctx.scale(DPR, DPR);
-  pctx.strokeStyle = "#9aa1ad"; pctx.lineWidth = 1; pctx.strokeRect(MG.l + .5, MG.t + .5, W - MG.l - MG.r, H - MG.t - MG.b);
-  pctx.fillStyle = "#4a5160"; pctx.font = "11px system-ui,sans-serif";
-  pctx.textAlign = "center"; pctx.textBaseline = "top";
-  for (const t of niceTicks(R.x0, R.x1)) { const X = sx(t); pctx.fillRect(X, H - MG.b, 1, 4); pctx.fillText(fmt(S.logx ? Math.pow(10, t) : t), X, H - MG.b + 6); }
-  pctx.textAlign = "right"; pctx.textBaseline = "middle";
-  for (const t of niceTicks(R.y0, R.y1)) { const Y = sy(t); pctx.fillRect(MG.l - 4, Y, 4, 1); pctx.fillText(fmt(S.logy ? Math.pow(10, t) : t), MG.l - 6, Y); }
-  pctx.font = "12px system-ui,sans-serif"; pctx.fillStyle = "#1d2330"; pctx.textAlign = "center"; pctx.textBaseline = "bottom";
-  pctx.fillText(axisLabel(S.x, S.logx), MG.l + (W - MG.l - MG.r) / 2, H - 4);
-  pctx.save(); pctx.translate(13, MG.t + (H - MG.t - MG.b) / 2); pctx.rotate(-Math.PI / 2); pctx.textBaseline = "middle"; pctx.fillText(axisLabel(S.y, S.logy), 0, 0); pctx.restore();
-  pctx.textAlign = "right"; pctx.textBaseline = "top"; pctx.fillStyle = "#6b7385"; pctx.font = "11px system-ui,sans-serif";
-  pctx.fillText(`${shown.toLocaleString()} ${UNIT} plotted`, W - MG.r - 4, MG.t + 4);
+  for (const p of PANELS) {
+    PAN = p;
+    const below = PANELS.some(q => q.row === p.row + 1 && q.col === p.col);
+    pctx.strokeStyle = "#9aa1ad"; pctx.lineWidth = 1; pctx.strokeRect(pL(p) + .5, pT(p) + .5, pR(p) - pL(p), pB(p) - pT(p));
+    pctx.fillStyle = "#4a5160"; pctx.font = "11px system-ui,sans-serif";
+    pctx.textAlign = "center"; pctx.textBaseline = "top";
+    for (const t of niceTicks(p.R.x0, p.R.x1, split ? 5 : 6)) { const X = sx(t); pctx.fillRect(X, pB(p), 1, 4); pctx.fillText(fmt(S.logx ? Math.pow(10, t) : t), X, pB(p) + 6); }
+    pctx.textAlign = "right"; pctx.textBaseline = "middle";
+    for (const t of niceTicks(p.R.y0, p.R.y1, split ? 5 : 6)) { const Y = sy(t); pctx.fillRect(pL(p) - 4, Y, 4, 1); pctx.fillText(fmt(S.logy ? Math.pow(10, t) : t), pL(p) - 6, Y); }
+    pctx.font = "12px system-ui,sans-serif"; pctx.fillStyle = "#1d2330"; pctx.textAlign = "center"; pctx.textBaseline = "bottom";
+    if (!below) pctx.fillText(axisLabel(S.x, S.logx), (pL(p) + pR(p)) / 2, p.oy + p.h - 4);
+    if (p.col === 0) { pctx.save(); pctx.translate(p.ox + 13, (pT(p) + pB(p)) / 2); pctx.rotate(-Math.PI / 2); pctx.textBaseline = "middle"; pctx.fillText(axisLabel(S.y, S.logy), 0, 0); pctx.restore(); }
+    pctx.font = "11px system-ui,sans-serif"; pctx.fillStyle = "#6b7385"; pctx.textBaseline = "top";
+    const nTxt = `${p.shown.toLocaleString()} ${UNIT}${split ? "" : " plotted"}`;
+    if (!split) { pctx.textAlign = "right"; pctx.fillText(nTxt, pR(p) - 4, pT(p) + 4); continue; }
+    // title strip: swatch, group, cells
+    const ty = p.oy + MG.t + 2;
+    pctx.fillStyle = p.color; pctx.fillRect(pL(p), ty + 1, 10, 10);
+    pctx.textAlign = "right"; pctx.fillStyle = "#6b7385"; pctx.fillText(nTxt, pR(p), ty);
+    const nw = pctx.measureText(nTxt).width;
+    pctx.font = "600 12px system-ui,sans-serif"; pctx.textAlign = "left"; pctx.fillStyle = "#1d2330";
+    pctx.fillText(ellipsize(pctx, p.label, pR(p) - pL(p) - 24 - nw), pL(p) + 15, ty - 1);
+  }
   pctx.restore();
   drawOverlay();
 }
@@ -391,7 +492,7 @@ function axisLabel(key, log) { const c = colInfo[key]; if (!c) return key; let s
   return log ? `log10 ${s}` : s; }
 
 // ------------------------------------------------------------------ overlay: gates, drawing, highlight
-let draft = null; // {type:"rect", a:[sx,sy], b:[sx,sy]} | {type:"poly", pts:[[dx,dy]...], cur:[sx,sy]} | {type:"box",...}
+let draft = null; // {type:"rect"|"box", a:[sx,sy], b:[sx,sy], pi} | {type:"poly", pts:[[dx,dy]...], cur:[sx,sy], pi}; pi = panel
 const onAxes = q => (q.type === "rect" || q.type === "polygon") && q.x === S.x && q.y === S.y && !!q.logx === S.logx && !!q.logy === S.logy;
 // populations of the level shown with the shapes drawn on the current axes (category gates have none)
 function gatesForView() {
@@ -402,40 +503,44 @@ function gatesForView() {
 }
 function drawOverlay() {
   octx.setTransform(DPR, 0, 0, DPR, 0, 0); octx.clearRect(0, 0, W, H);
-  octx.save(); octx.beginPath(); octx.rect(MG.l, MG.t, W - MG.l - MG.r, H - MG.t - MG.b); octx.clip();
-  octx.lineWidth = 1.6; octx.font = "600 12px system-ui,sans-serif";
-  for (const {p, shapes} of gatesForView()) {
-    octx.strokeStyle = p.color; octx.fillStyle = p.color + "18";
-    let lx, ly;
-    shapes.forEach((q, si) => { octx.beginPath(); let qx, qy;
-    if (q.type === "rect") {
-      const X0 = q.x0 == null ? MG.l - 5 : sx(q.x0), X1 = q.x1 == null ? W - MG.r + 5 : sx(q.x1);
-      const Ya = q.y0 == null ? (isSpatial() ? MG.t - 5 : H - MG.b + 5) : sy(q.y0), Yb = q.y1 == null ? (isSpatial() ? H - MG.b + 5 : MG.t - 5) : sy(q.y1);
-      octx.rect(Math.min(X0, X1), Math.min(Ya, Yb), Math.abs(X1 - X0), Math.abs(Yb - Ya)); qx = Math.max(Math.min(X0, X1), MG.l) + 4; qy = Math.max(Math.min(Ya, Yb), MG.t) + 4;
-    } else {
-      q.vertices.forEach((v, k) => { const X = sx(v[0]), Y = sy(v[1]); k ? octx.lineTo(X, Y) : octx.moveTo(X, Y); }); octx.closePath();
-      qx = Math.min(...q.vertices.map(v => sx(v[0]))); qy = Math.min(...q.vertices.map(v => sy(v[1]))) - 2;
+  const views = gatesForView();
+  PANELS.forEach((P, pi) => {
+    PAN = P;
+    octx.save(); octx.beginPath(); octx.rect(pL(P), pT(P), pR(P) - pL(P), pB(P) - pT(P)); octx.clip();
+    octx.lineWidth = 1.6; octx.font = "600 12px system-ui,sans-serif";
+    for (const {p, shapes} of views) {
+      octx.strokeStyle = p.color; octx.fillStyle = p.color + "18";
+      let lx, ly;
+      shapes.forEach((q, si) => { octx.beginPath(); let qx, qy;
+        if (q.type === "rect") {
+          const X0 = q.x0 == null ? pL(P) - 5 : sx(q.x0), X1 = q.x1 == null ? pR(P) + 5 : sx(q.x1);
+          const Ya = q.y0 == null ? (isSpatial() ? pT(P) - 5 : pB(P) + 5) : sy(q.y0), Yb = q.y1 == null ? (isSpatial() ? pB(P) + 5 : pT(P) - 5) : sy(q.y1);
+          octx.rect(Math.min(X0, X1), Math.min(Ya, Yb), Math.abs(X1 - X0), Math.abs(Yb - Ya)); qx = Math.max(Math.min(X0, X1), pL(P)) + 4; qy = Math.max(Math.min(Ya, Yb), pT(P)) + 4;
+        } else {
+          q.vertices.forEach((v, k) => { const X = sx(v[0]), Y = sy(v[1]); k ? octx.lineTo(X, Y) : octx.moveTo(X, Y); }); octx.closePath();
+          qx = Math.min(...q.vertices.map(v => sx(v[0]))); qy = Math.min(...q.vertices.map(v => sy(v[1]))) - 2;
+        }
+        octx.fill(); octx.stroke(); if (si === 0) { lx = qx; ly = qy; } });
+      const c = gateCounts.get(p.id), n = c ? c[pi] : 0;
+      const txt = `${p.name}  ${n.toLocaleString()}`; octx.textBaseline = "top"; octx.textAlign = "left";
+      const tw = octx.measureText(txt).width; octx.fillStyle = "rgba(255,255,255,.85)"; octx.fillRect(lx - 2, ly - 1, tw + 4, 15); octx.fillStyle = p.color; octx.fillText(txt, lx, ly);
     }
-    octx.fill(); octx.stroke(); if (si === 0) { lx = qx; ly = qy; } });
-    const m = memb.get(p.id); let n = 0; if (m) for (let i = 0; i < N; i++) if (m[i] && sampleOn[cats.sample.codes[i]]) n++;
-    const txt = `${p.name}  ${n.toLocaleString()}`; octx.textBaseline = "top"; octx.textAlign = "left";
-    const tw = octx.measureText(txt).width; octx.fillStyle = "rgba(255,255,255,.85)"; octx.fillRect(lx - 2, ly - 1, tw + 4, 15); octx.fillStyle = p.color; octx.fillText(txt, lx, ly);
-  }
-  if (draft) {
-    octx.strokeStyle = "#111"; octx.setLineDash([5, 4]); octx.lineWidth = 1.2; octx.beginPath();
-    if (draft.type === "rect" || draft.type === "box") { const [ax, ay] = draft.a, [bx, by] = draft.b; octx.rect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay)); }
-    else if (draft.type === "poly") { draft.pts.forEach((v, k) => { const X = sx(v[0]), Y = sy(v[1]); k ? octx.lineTo(X, Y) : octx.moveTo(X, Y); }); if (draft.cur) octx.lineTo(draft.cur[0], draft.cur[1]);
-      for (const v of draft.pts) { octx.fillStyle = "#111"; octx.fillRect(sx(v[0]) - 2, sy(v[1]) - 2, 4, 4); } }
-    octx.stroke(); octx.setLineDash([]);
-  }
-  octx.restore();
+    if (draft && draft.pi === pi) {
+      octx.strokeStyle = "#111"; octx.setLineDash([5, 4]); octx.lineWidth = 1.2; octx.beginPath();
+      if (draft.type === "rect" || draft.type === "box") { const [ax, ay] = draft.a, [bx, by] = draft.b; octx.rect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay)); }
+      else if (draft.type === "poly") { draft.pts.forEach((v, k) => { const X = sx(v[0]), Y = sy(v[1]); k ? octx.lineTo(X, Y) : octx.moveTo(X, Y); }); if (draft.cur) octx.lineTo(draft.cur[0], draft.cur[1]);
+        for (const v of draft.pts) { octx.fillStyle = "#111"; octx.fillRect(sx(v[0]) - 2, sy(v[1]) - 2, 4, 4); } }
+      octx.stroke(); octx.setLineDash([]);
+    }
+    octx.restore();
+  });
   const hv = S.hover;
-  if (hv >= 0 && hv !== S.highlight && XV && isFinite(XV[hv]) && isFinite(YV[hv])) {
-    octx.strokeStyle = "#111"; octx.lineWidth = 1.5; octx.beginPath(); octx.arc(sx(XV[hv]), sy(YV[hv]), Math.max(5, S.size / 2 + 3), 0, 2 * Math.PI); octx.stroke();
+  if (hv >= 0 && hv !== S.highlight && PX && isFinite(PX[hv])) {
+    octx.strokeStyle = "#111"; octx.lineWidth = 1.5; octx.beginPath(); octx.arc(PX[hv], PY[hv], Math.max(5, S.size / 2 + 3), 0, 2 * Math.PI); octx.stroke();
   }
   const hl = S.highlight;
-  if (hl >= 0 && XV && isFinite(XV[hl]) && isFinite(YV[hl])) {
-    const X = sx(XV[hl]), Y = sy(YV[hl]); octx.strokeStyle = "#000"; octx.lineWidth = 2; octx.beginPath(); octx.arc(X, Y, Math.max(7, S.size / 2 + 4), 0, 2 * Math.PI); octx.stroke();
+  if (hl >= 0 && PX && isFinite(PX[hl])) {
+    const X = PX[hl], Y = PY[hl]; octx.strokeStyle = "#000"; octx.lineWidth = 2; octx.beginPath(); octx.arc(X, Y, Math.max(7, S.size / 2 + 4), 0, 2 * Math.PI); octx.stroke();
     // selected cell: a white ring under a dark one, visible on the white plot and on every cluster colour
     for (const [c, w] of [["#ffffff", 3.5], ["#2b3441", 1.5]]) { octx.strokeStyle = c; octx.lineWidth = w; octx.beginPath(); octx.arc(X, Y, Math.max(7, S.size / 2 + 4), 0, 2 * Math.PI); octx.stroke(); }
   }
@@ -445,22 +550,21 @@ function nearest(mx, my, maxd = 9, ok = null) {
   const cx = Math.floor(mx / GS), cy = Math.floor(my / GS), r = Math.ceil(maxd / GS);
   for (let yy = cy - r; yy <= cy + r; yy++) for (let xx = cx - r; xx <= cx + r; xx++) {
     if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
-    for (let i = head[yy * gw + xx]; i >= 0; i = next[i]) { if (ok && !ok(i)) continue; const d = (sx(XV[i]) - mx) ** 2 + (sy(YV[i]) - my) ** 2; if (d < bd) { bd = d; best = i; } }
+    for (let i = head[yy * gw + xx]; i >= 0; i = next[i]) { if (ok && !ok(i)) continue; const d = (PX[i] - mx) ** 2 + (PY[i] - my) ** 2; if (d < bd) { bd = d; best = i; } }
   }
   return best;
 }
-const inPlot = (x, y) => x >= MG.l && x <= W - MG.r && y >= MG.t && y <= H - MG.b;
 const mpos = e => { const r = ov.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 let dragging = false;
 ov.addEventListener("mousedown", e => {
   const [x, y] = mpos(e); if (e.button !== 0) return;
   if (S.mode === "poly") return;
-  if (!inPlot(x, y)) return;
-  dragging = true; draft = {type: S.mode === "rect" ? "rect" : "box", a: [x, y], b: [x, y]};
+  const pi = panelAt(x, y); if (pi < 0) return;
+  dragging = true; draft = {type: S.mode === "rect" ? "rect" : "box", a: [x, y], b: [x, y], pi};
 });
 window.addEventListener("mousemove", e => {
   const [x, y] = mpos(e);
-  if (dragging && draft) { draft.b = [Math.max(MG.l, Math.min(W - MG.r, x)), Math.max(MG.t, Math.min(H - MG.b, y))]; drawOverlay(); return; }
+  if (dragging && draft) { const P = PANELS[draft.pi]; draft.b = [Math.max(pL(P), Math.min(pR(P), x)), Math.max(pT(P), Math.min(pB(P), y))]; drawOverlay(); return; }
   if (S.mode === "poly" && draft && draft.type === "poly") { draft.cur = [x, y]; drawOverlay(); }
 });
 ov.addEventListener("mousemove", e => {
@@ -474,25 +578,29 @@ ov.addEventListener("mousemove", e => {
   const tw = tt.offsetWidth; tt.style.left = (x + 14 + tw > W ? x - tw - 10 : x + 14) + "px"; tt.style.top = Math.max(0, y - 10) + "px";
 });
 ov.addEventListener("mouseleave", () => { $("tooltip").style.display = "none"; if (S.hover >= 0) { S.hover = -1; drawOverlay(); } });
-window.addEventListener("mouseup", e => {
+window.addEventListener("mouseup", () => {
   if (!dragging) return; dragging = false; const d = draft; draft = null;
-  const [ax, ay] = d.a, [bx, by] = d.b, small = Math.abs(bx - ax) < 3 && Math.abs(by - ay) < 3;
+  const P = PANAt(d.pi), [ax, ay] = d.a, [bx, by] = d.b, small = Math.abs(bx - ax) < 3 && Math.abs(by - ay) < 3;
   if (d.type === "box") {
     if (small) { const i = nearest(ax, ay); S.highlight = i; drawOverlay(); if (i >= 0) { renderHover(i); showCells([i], `Cell ${cellName(i)}`); } return; }
     const xa = dx(Math.min(ax, bx)), xb = dx(Math.max(ax, bx)), ya = Math.min(dy(ay), dy(by)), yb = Math.max(dy(ay), dy(by)); const sel = [];
-    for (let i = 0; i < N; i++) if (visible[i]) { const x = XV[i], y = YV[i]; if (x >= xa && x <= xb && y >= ya && y <= yb) sel.push(i); }
-    drawOverlay(); showCells(sel, `${sel.length.toLocaleString()} cells in box`); return;
+    for (let i = 0; i < N; i++) if (cellPanel[i] === d.pi) { const x = XV[i], y = YV[i]; if (x >= xa && x <= xb && y >= ya && y <= yb) sel.push(i); }
+    drawOverlay(); showCells(sel, `${sel.length.toLocaleString()} cells in box${P.label !== null ? ` (${P.label})` : ""}`); return;
   }
   if (small) { drawOverlay(); return; }
+  // a gate on all cells, whichever panel it was drawn in; edges dragged onto the panel border are open
   const E = 4, L = Math.min(ax, bx), Rr = Math.max(ax, bx), Tt = Math.min(ay, by), B = Math.max(ay, by);
-  const g = {type: "rect", x0: L <= MG.l + E ? null : dx(L), x1: Rr >= W - MG.r - E ? null : dx(Rr)};
-  const yTop = Tt <= MG.t + E ? null : dy(Tt), yBot = B >= H - MG.b - E ? null : dy(B);
+  const g = {type: "rect", x0: L <= pL(P) + E ? null : dx(L), x1: Rr >= pR(P) - E ? null : dx(Rr)};
+  const yTop = Tt <= pT(P) + E ? null : dy(Tt), yBot = B >= pB(P) - E ? null : dy(B);
   if (isSpatial()) { g.y0 = yTop; g.y1 = yBot; } else { g.y0 = yBot; g.y1 = yTop; }
   addGate(g);
 });
+function PANAt(pi) { PAN = PANELS[pi] || PANELS[0]; return PAN; }
 ov.addEventListener("click", e => {
-  if (S.mode !== "poly") return; const [x, y] = mpos(e); if (!inPlot(x, y)) return;
-  if (!draft || draft.type !== "poly") draft = {type: "poly", pts: []};
+  if (S.mode !== "poly") return; const [x, y] = mpos(e); const pi = panelAt(x, y); if (pi < 0) return;
+  if (!draft || draft.type !== "poly") draft = {type: "poly", pts: [], pi};
+  if (draft.pi !== pi) return;  // a polygon stays in the panel it was started in
+  PANAt(pi);
   const pts = draft.pts;
   if (pts.length >= 3 && Math.hypot(sx(pts[0][0]) - x, sy(pts[0][1]) - y) < 9) { finishPoly(); return; }
   const last = pts[pts.length - 1]; if (last && Math.hypot(sx(last[0]) - x, sy(last[1]) - y) < 3) return;
@@ -805,6 +913,8 @@ function setupUI() {
   for (const [g, cs] of groups) colOpts.push(`<optgroup label="${esc(g)}">${cs.map(c => `<option value="num:${esc(c.key)}">${esc(c.label)}</option>`).join("")}</optgroup>`);
   $("colSel").innerHTML = colOpts.join(""); $("colSel").value = S.colorBy;
   $("colSel").onchange = () => { S.colorBy = $("colSel").value; computeColors(); render(); };
+  $("splitSel").innerHTML = `<option value="">none</option><option value="pop">Population (deepest gate)</option>` + Object.keys(cats).map(k => `<option value="cat:${esc(k)}">${esc(k)}</option>`).join("");
+  $("splitSel").onchange = () => { S.split = $("splitSel").value; S.hover = -1; draft = null; $("plotwrap").scrollTop = 0; render(); };
   $("ptSize").oninput = () => { S.size = +$("ptSize").value; S.autoSize = false; $("ptAuto").checked = false; render(); };
   $("ptAuto").onchange = () => { S.autoSize = $("ptAuto").checked; render(); };
   $("ptAlpha").oninput = () => { S.alpha = +$("ptAlpha").value; $("ptAlphaV").textContent = S.alpha; render(); };
