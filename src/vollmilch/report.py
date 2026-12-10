@@ -70,48 +70,12 @@ def _choose_rows(df: pd.DataFrame, thumb_ids: dict, cap: int, cap_total: int) ->
     return np.sort(np.concatenate(rows))
 
 
-def build_report(cfg, out_path: Path | None = None, gates_path=None, title=None) -> Path:
-    t0 = time.time()
-    samples = completed_samples(cfg)
-    df = load_cells(cfg, samples)
-    embs = load_embeddings(cfg)
-    ids = set(df["cell_id"])
-    for name, e in embs.items():
-        missing = len(ids - set(e["cell_id"]))
-        if missing and name == "all":
-            log.warning("embedding '%s' lacks %d of %d cells (segmentation changed?); re-run `vollmilch embed`", name, missing, len(ids))
+def encode_thumbnails(cfg, thumbs: dict, d: pd.DataFrame, pixel_size_um: float):
+    """Thumbnails of the rows of d (columns sample, object_id) as uint8 JPEG/PNG atlases (sqrt-encoded,
+    one range per channel, channel order from the config) for the viewer. thumbs = {sample: thumbs.npz}.
+    Returns (manifest entry or None, Blob or None); "rows" in the blob index the rows of d."""
     rc = cfg["report"]
     tc = cfg["thumbnails"]
-
-    # thumbnails per sample
-    thumbs = {}
-    for s in samples:
-        p = cfg.sample_dir(s) / "thumbs.npz"
-        if p.exists():
-            z = np.load(p, allow_pickle=False)
-            thumbs[s] = z
-    thumb_ids = {s: z["ids"] for s, z in thumbs.items()}
-    rows = _choose_rows(df, thumb_ids, int(rc.get("max_cells_per_sample", 150000)), int(rc.get("max_cells_total", 600000)))
-    d = df.iloc[rows].reset_index(drop=True)
-    n = len(d)
-    log.info("report: %d of %d cells", n, len(df))
-    vals, desc, cats = viewer_features(d, cfg, embs)
-
-    blob = Blob()
-    for c in desc:
-        blob.add("num:" + c["key"], vals[c["key"]].to_numpy(np.float32))
-    cat_meta = []
-    for k, v in cats.items():
-        levels = sorted(set(v), key=lambda x: (len(x) if x.isdigit() else 0, x)) if k.startswith("leiden") else list(dict.fromkeys(v))
-        if not k.startswith("leiden") and k != "sample":
-            levels = sorted(levels)
-        lut = {l: i for i, l in enumerate(levels)}
-        codes = np.array([lut[x] for x in v], np.uint16)
-        blob.add("cat:" + k, codes)
-        cat_meta.append({"key": k, "levels": levels})
-    blob.add("object_id", d["object_id"].to_numpy(np.uint32))
-
-    # thumbnails -> uint8 (sqrt-encoded), channel order from config
     t_chans = list(tc.get("channels") or [])
     thumb_meta = None
     tblob = None
@@ -186,8 +150,53 @@ def build_report(cfg, out_path: Path | None = None, gates_path=None, title=None)
                     colors = colors[:i] + ["#3d6bff" if c.lower() in NUCLEAR else next(pal)] + colors[i + 1:]
             thumb_meta = {"channels": t_chans, "colors": colors[: len(t_chans)], "size": size, "n": len(sel), "atlases": atlases,
                           "spots": bool((O & 4).any()),
-                          "size_um": size * _thumb_bin(thumbs) * float(sample_meta(cfg, samples[0])["pixel_size_um"])}
+                          "size_um": size * _thumb_bin(thumbs) * float(pixel_size_um)}
             log.info("report: %d thumbnails (%d channels, %d px)", len(sel), C, size)
+
+    return thumb_meta, tblob
+
+
+def build_report(cfg, out_path: Path | None = None, gates_path=None, title=None) -> Path:
+    t0 = time.time()
+    samples = completed_samples(cfg)
+    df = load_cells(cfg, samples)
+    embs = load_embeddings(cfg)
+    ids = set(df["cell_id"])
+    for name, e in embs.items():
+        missing = len(ids - set(e["cell_id"]))
+        if missing and name == "all":
+            log.warning("embedding '%s' lacks %d of %d cells (segmentation changed?); re-run `vollmilch embed`", name, missing, len(ids))
+    rc = cfg["report"]
+
+    # thumbnails per sample
+    thumbs = {}
+    for s in samples:
+        p = cfg.sample_dir(s) / "thumbs.npz"
+        if p.exists():
+            z = np.load(p, allow_pickle=False)
+            thumbs[s] = z
+    thumb_ids = {s: z["ids"] for s, z in thumbs.items()}
+    rows = _choose_rows(df, thumb_ids, int(rc.get("max_cells_per_sample", 150000)), int(rc.get("max_cells_total", 600000)))
+    d = df.iloc[rows].reset_index(drop=True)
+    n = len(d)
+    log.info("report: %d of %d cells", n, len(df))
+    vals, desc, cats = viewer_features(d, cfg, embs)
+
+    blob = Blob()
+    for c in desc:
+        blob.add("num:" + c["key"], vals[c["key"]].to_numpy(np.float32))
+    cat_meta = []
+    for k, v in cats.items():
+        levels = sorted(set(v), key=lambda x: (len(x) if x.isdigit() else 0, x)) if k.startswith("leiden") else list(dict.fromkeys(v))
+        if not k.startswith("leiden") and k != "sample":
+            levels = sorted(levels)
+        lut = {l: i for i, l in enumerate(levels)}
+        codes = np.array([lut[x] for x in v], np.uint16)
+        blob.add("cat:" + k, codes)
+        cat_meta.append({"key": k, "levels": levels})
+    blob.add("object_id", d["object_id"].to_numpy(np.uint32))
+
+    thumb_meta, tblob = encode_thumbnails(cfg, thumbs, d, sample_meta(cfg, samples[0])["pixel_size_um"])
 
     smeta = []
     for s in samples:  # no file paths: the report gets shared and they would show user and folder names
