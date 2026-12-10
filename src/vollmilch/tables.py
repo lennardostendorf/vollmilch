@@ -67,7 +67,7 @@ def cell_metadata(cfg, df, markers, embs, gates_path=None) -> pd.DataFrame:
 
 
 def embedding_coords(df, embs) -> dict[str, np.ndarray]:
-    """UMAPs per embedding and variant: {'umap_all': (n, 2), 'umap_all_harmony': ...}; NaN for cells
+    """UMAPs per embedding: {'umap_all_harmony': (n, 2)} (or 'umap_all' without Harmony); NaN for cells
     outside an embedding."""
     out = {}
     for name, e in embs.items():

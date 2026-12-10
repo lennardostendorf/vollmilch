@@ -42,8 +42,17 @@ def load_embeddings(cfg) -> dict[str, pd.DataFrame]:
     out = {}
     if d.exists():
         for p in sorted(d.glob("*.parquet")):
-            out[p.stem] = _upgrade_leiden(pd.read_parquet(p), p.with_suffix(".json"))
+            out[p.stem] = _harmony_only(_upgrade_leiden(pd.read_parquet(p), p.with_suffix(".json")))
     return out
+
+
+def _harmony_only(e: pd.DataFrame) -> pd.DataFrame:
+    """With Harmony results, the uncorrected UMAP and Leiden columns are left out (embeddings from
+    vollmilch <= 0.1.0b7 hold both; newer ones only compute the corrected variant)."""
+    if "umap_harmony_1" not in e.columns and not any(c.startswith("leiden_harmony_") for c in e.columns):
+        return e
+    drop = [c for c in e.columns if c in ("umap_1", "umap_2") or (c.startswith("leiden_") and not c.startswith("leiden_harmony_"))]
+    return e.drop(columns=drop)
 
 
 def _upgrade_leiden(e: pd.DataFrame, meta_path) -> pd.DataFrame:

@@ -183,7 +183,7 @@ New cofactors need `vollmilch embed` and `vollmilch report`, not a new segmentat
 
 ## Embedding
 
-`vollmilch embed` z-scores the chosen markers (optionally plus morphology), runs PCA, then neighbours → UMAP → Leiden twice: on the PCA and on the Harmony-corrected PCA (`embedding.batch_key`: `sample`, any `samples_table` column, or a list of them, e.g. `[patient, run]`, which Harmony corrects for together; a key with only one value is left out). Above `max_cells`, UMAP runs on a random subset and Leiden labels are transferred to all cells by kNN.
+`vollmilch embed` z-scores the chosen markers (optionally plus morphology), runs PCA, then neighbours → UMAP → Leiden on the Harmony-corrected PCA (`embedding.batch_key`: `sample`, any `samples_table` column, or a list of them, e.g. `[patient, run]`, which Harmony corrects for together; a key with only one value is left out). With Harmony, only the corrected UMAP and clusters are computed and shown (`umap_harmony`, `leiden_harmony_<res>`); without (`batch_key: null`, `vollmilch embed --no-harmony`, or only one batch) the uncorrected ones (`umap`, `leiden_<res>`). Embeddings from vollmilch 0.1.0b7 and earlier hold both; their uncorrected columns are left out when Harmony results exist, so gates drawn on them show ⚠ in the viewer. Above `max_cells`, UMAP runs on a random subset and Leiden labels are transferred to all cells by kNN.
 
 Leiden runs once per resolution in `embedding.leiden_resolution`: one number or a list, e.g. `[0.5, 1.0, 2.0]` (or `vollmilch embed config.yaml --resolutions 0.5,1,2` for one run). Each gives its own column, `leiden_<res>` and `leiden_harmony_<res>` (`leiden_0.5`, `leiden_harmony_2.0`, …), also with a single resolution. Neighbours and UMAP are computed once, so extra resolutions cost little. Embeddings made by earlier versions (`leiden`, `leiden_harmony`) are read as `leiden_<their resolution>`.
 
@@ -193,11 +193,12 @@ Re-embed a gated population (e.g. only immune cells, with immune markers):
 vollmilch embed config.yaml --gates gates.json --population Immune --markers CD3,CD4,CD8,CD20,CD68 --report
 ```
 
-Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …), and each resolution as a colour option: `leiden 1.0 all`, `leiden harmony 0.5 Immune`, …
+Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …), and each resolution as a colour option: `leiden harmony 1.0 all`, `leiden 0.5 Immune` (an embedding without Harmony), …
 
 ## Viewer
 
 - **Plot** any two features (markers, morphology, UMAPs, position), with optional log axes. Colour by sample, metadata, Leiden, population or any feature. Dot size follows the number of plotted cells (*auto*) or is set by hand, 0.5–16 px. *Spatial* shows x/y in µm in QuPath orientation.
+- **Split by** a sample, a samples-table column, a Leiden clustering, the image or the population: one plot per group, two side by side and the rest below (the plot area scrolls; up to 24 groups). Marker and UMAP axes share one range across the plots; in *Spatial* each plot is zoomed to its own cells. Gates drawn in any of the plots apply to all cells, and each plot labels the gate with its own count.
 - **Gates**: rectangle (edges dragged onto the plot border are open-ended) or polygon. A new gate is a child of the population being shown. Click a population to show it and gate further inside it (hierarchy, breadcrumb navigation). Gates on UMAP axes only include cells that are part of that embedding.
 - **Cell panel**: hovering over a dot shows that cell's thumbnail, population, the plotted values and the thumbnail-channel intensities in the right panel. Clicking a cell shows its position and *Copy QuPath snippet*: a script that, run in QuPath's script editor with that image open, centres the viewer on the cell (and selects it once the export is imported). *Snap to cells with thumbnails* (on by default) picks the nearest cell that has a stored thumbnail. Hovering a gallery tile does the same.
 - **Cells**: click a point, drag a box, or take random cells of the shown population. The thumbnails show any number of channels, each with its own colour and black/white points, plus nucleus and cell outlines of the centred object.
@@ -245,8 +246,8 @@ vollmilch to_seurat config.yaml --gates gates.json   # -> vollmilch_out/seurat/s
 
 writes a [Seurat](https://satijalab.org/seurat/) object if R with Seurat (v5) is installed, otherwise the files to build one (`Rscript make_seurat.R` in that folder, or `Read10X()` by hand):
 - assay `Protein` (`--assay`): `counts` = raw per-cell intensities, `data` = `asinh(intensity / cofactor)` with vollmilch's cofactors. Values: `embedding.compartment` and `embedding.stat`, or `--compartment` / `--stat`.
-- metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_<res>_<embedding>`, `leiden_harmony_<res>_<embedding>`), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
-- reductions: every UMAP (`umap_all`, `umap_all_harmony`, …; cells outside a subsampled embedding are `NA`) and `spatial` (x and −y in µm, so `DimPlot(obj, reduction = "spatial")` shows the tissue as in the image).
+- metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_harmony_<res>_<embedding>`, or `leiden_<res>_<embedding>` without Harmony), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
+- reductions: every UMAP (`umap_all_harmony`, or `umap_all` without Harmony, …; cells outside a subsampled embedding are `NA`) and `spatial` (x and −y in µm, so `DimPlot(obj, reduction = "spatial")` shows the tissue as in the image).
 
 The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes.tsv.gz`), plus `asinh.mtx.gz`, `metadata.csv.gz`, `reduction_*.csv.gz`, `markers.csv.gz` (cofactor per marker) and `images.csv.gz` (source image per sample). Zeros are not stored, so background-subtracted data stays small.
 
@@ -260,7 +261,7 @@ writes a Bioconductor [SpatialExperiment](https://bioconductor.org/packages/Spat
 - assays `counts` = raw per-cell intensities and `asinh` = `asinh(intensity / cofactor)`; `rowData` = compartment, stat and cofactor per marker.
 - `colData`: the same columns as the Seurat metadata (`sample_id` = sample, position in px, morphology, `leiden_<res>_<embedding>`, populations and gates). `colLabels`: populations, else the last Leiden clustering.
 - `spatialCoords`: `x_um`, `y_um` as in the image (y downwards, like QuPath).
-- `reducedDims`: every UMAP (`umap_all`, `umap_all_harmony`, …; `NA` outside a subsampled embedding).
+- `reducedDims`: every UMAP (`umap_all_harmony`, or `umap_all` without Harmony, …; `NA` outside a subsampled embedding).
 - no images (`imgData` is for RGB pictures, not 30+ channel stacks): `metadata(spe)$vollmilch$images` lists the source image, region and pixel size of each sample.
 
 `--samples`, `--compartment`, `--stat` and `--no-rds` work as for `to_seurat`.
@@ -290,7 +291,7 @@ Images (`--images`):
 import vollmilch, spatialdata_plot  # noqa: F401  (spatialdata-plot adds .pl)
 sdata = vollmilch.read_spatialdata("vollmilch_out/spatialdata.zarr")
 (sdata.pl.render_images("slide", channel="DAPI")
-      .pl.render_labels("Biopsy_A_cells", color="leiden_1.0_all", table_name="cells")
+      .pl.render_labels("Biopsy_A_cells", color="leiden_harmony_1.0_all", table_name="cells")
       .pl.show(coordinate_systems="slide"))
 ```
 

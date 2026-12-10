@@ -1,4 +1,5 @@
-"""PCA / UMAP / Leiden, uncorrected and Harmony-corrected, on all cells or a gated population."""
+"""PCA / UMAP / Leiden on all cells or a gated population: on the Harmony-corrected PCA when Harmony
+runs (embedding.batch_key), else on the PCA."""
 from __future__ import annotations
 
 import json
@@ -222,7 +223,7 @@ def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_
             if Z.shape[0] != len(sub):
                 Z = Z.T
             ad.obsm["X_harmony"] = Z
-            variants.append(("harmony", "X_harmony"))
+            variants = [("harmony", "X_harmony")]  # with Harmony only the corrected UMAP and Leiden
             log.info("  Harmony on %s (%s batches) in %.0f s", ", ".join(map(repr, keys)),
                      " x ".join(str(batches[k].nunique()) for k in keys), time.time() - t)
 
@@ -248,7 +249,8 @@ def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_
     outd.mkdir(parents=True, exist_ok=True)
     res.to_parquet(outd / f"{name}.parquet", index=False)
     meta = {"name": name, "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "n_cells": n, "n_embedded": int(len(sub)), "features": feat_names,
-            "batch_key": keys if len(variants) > 1 else None, "n_pcs": k,
+            "batch_key": keys if variants[0][0] == "harmony" else None, "n_pcs": k,
+            "variants": [v for v, _ in variants],
             "leiden_columns": leiden_cols,
             "params": {**{kk: ec.get(kk) for kk in ("n_neighbors", "seed", "compartment", "stat")},
                        "leiden_resolution": resolutions}}
