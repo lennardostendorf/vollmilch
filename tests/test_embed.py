@@ -74,23 +74,26 @@ def test_several_resolutions(tmp_path):
     assert cfg["embedding"]["leiden_resolution"] == [0.3, 1.0, 3.0]
     df = load_cells(cfg)
     res = run_embedding(cfg, df)
+    # with Harmony (batch_key: sample) only the corrected UMAP and Leiden are computed
     cols = [c for c in res.columns if c.startswith("leiden")]
-    assert cols == ["leiden_0.3", "leiden_1.0", "leiden_3.0",
-                    "leiden_harmony_0.3", "leiden_harmony_1.0", "leiden_harmony_3.0"]
+    assert cols == ["leiden_harmony_0.3", "leiden_harmony_1.0", "leiden_harmony_3.0"]
+    assert "umap_harmony_1" in res.columns and "umap_1" not in res.columns
     k = {c: res[c].nunique() for c in cols}
-    assert k["leiden_0.3"] <= k["leiden_1.0"] <= k["leiden_3.0"] and k["leiden_0.3"] < k["leiden_3.0"]
+    assert k["leiden_harmony_0.3"] <= k["leiden_harmony_1.0"] <= k["leiden_harmony_3.0"]
+    assert k["leiden_harmony_0.3"] < k["leiden_harmony_3.0"]
     # the populations stay apart at the lowest resolution
     pop = np.repeat([0, 1, 2], 300).tolist() * 2
-    ct = pd.crosstab(np.array(pop), res["leiden_0.3"].to_numpy())
+    ct = pd.crosstab(np.array(pop), res["leiden_harmony_0.3"].to_numpy())
     assert ((ct > 0).sum(0) == 1).all()
     meta = json.loads((cfg.out / "embeddings" / "all.json").read_text())
     assert meta["params"]["leiden_resolution"] == [0.3, 1.0, 3.0] and meta["leiden_columns"] == cols
+    assert meta["variants"] == ["harmony"] and meta["batch_key"] == ["sample"]
 
     embs = load_embeddings(cfg)
     assert [c for c, _, _ in leiden_columns(embs["all"])] == cols
     _, _, cats = viewer_features(df, cfg, embs)
-    assert {"leiden 0.3 all", "leiden 1.0 all", "leiden 3.0 all", "leiden harmony 0.3 all",
-            "leiden harmony 3.0 all"} <= set(cats)
+    assert {"leiden harmony 0.3 all", "leiden harmony 1.0 all", "leiden harmony 3.0 all"} <= set(cats)
+    assert not any(c.startswith("leiden ") and "harmony" not in c for c in cats)
 
     # Seurat metadata: leiden_<res>_<embedding>
     from vollmilch.seurat import to_seurat
@@ -98,8 +101,15 @@ def test_several_resolutions(tmp_path):
     out = to_seurat(cfg, rds=False)
     with gzip.open(out / "metadata.csv.gz", "rt") as fh:
         head = fh.readline().strip().split(",")
-    assert {"leiden_0.3_all", "leiden_1.0_all", "leiden_3.0_all", "leiden_harmony_1.0_all"} <= set(head)
-    assert (out / "reduction_umap_all.csv.gz").exists() and (out / "reduction_umap_all_harmony.csv.gz").exists()
+    assert {"leiden_harmony_0.3_all", "leiden_harmony_1.0_all", "leiden_harmony_3.0_all"} <= set(head)
+    assert "leiden_1.0_all" not in head
+    assert (out / "reduction_umap_all_harmony.csv.gz").exists() and not (out / "reduction_umap_all.csv.gz").exists()
+
+    # without Harmony: the uncorrected variant only
+    res = run_embedding(cfg, df, name="plain", batch_key=None)
+    assert [c for c in res.columns if c.startswith(("leiden", "umap"))] == ["umap_1", "umap_2", "leiden_0.3",
+                                                                             "leiden_1.0", "leiden_3.0"]
+    assert json.loads((cfg.out / "embeddings" / "plain.json").read_text())["variants"] == ["pca"]
 
 
 def test_single_resolution_and_cli_override(tmp_path):
@@ -154,10 +164,12 @@ def test_old_embedding_files_renamed(tmp_path):
     (d / "all.json").write_text(json.dumps({"params": {"leiden_resolution": 0.8}}))
     old.drop(columns=["leiden_harmony", "umap_harmony_1", "umap_harmony_2"]).to_parquet(d / "nojson.parquet", index=False)
     embs = load_embeddings(cfg)
-    assert {"leiden_0.8", "leiden_harmony_0.8"} <= set(embs["all"].columns) and "leiden" not in embs["all"].columns
-    assert "leiden_1.0" in embs["nojson"].columns
+    # renamed; and with Harmony results the uncorrected ones are left out (old files hold both)
+    assert "leiden_harmony_0.8" in embs["all"].columns
+    assert not {"leiden", "leiden_0.8", "umap_1", "umap_2"} & set(embs["all"].columns)
+    assert {"leiden_1.0", "umap_1"} <= set(embs["nojson"].columns)
     _, _, cats = viewer_features(df, cfg, embs)
-    assert {"leiden 0.8 all", "leiden harmony 0.8 all", "leiden 1.0 nojson"} <= set(cats)
+    assert {"leiden harmony 0.8 all", "leiden 1.0 nojson"} <= set(cats) and "leiden 0.8 all" not in cats
 
 
 def test_to_spe(tmp_path):
@@ -194,7 +206,7 @@ cat(ncol(s), nrow(s), "|", assayNames(s), "|", spatialCoordsNames(s), "|", sort(
     parts = [p.split() for p in r.stdout.split("|")]
     assert parts[0] == [str(len(df)), str(len(MARKERS))]
     assert parts[1] == ["counts", "asinh"] and parts[2] == ["x_um", "y_um"]
-    assert parts[3] == ["umap_all", "umap_all_harmony"] and parts[4] == ["A", "B"]
+    assert parts[3] == ["umap_all_harmony"] and parts[4] == ["A", "B"]
     assert int(parts[5][0]) == 600 and float(parts[6][0]) == 5
     assert abs(float(parts[7][0]) - df["x_um"].iloc[0]) < 1e-3
 

@@ -20,7 +20,7 @@ from vollmilch.embed import run_embedding  # noqa: E402
 from vollmilch.gating import apply_gates, evaluate_gates, load_embeddings, viewer_features  # noqa: E402
 from vollmilch.pipeline import load_cells  # noqa: E402
 
-KEY = "leiden 1.0 all"
+KEY = "leiden harmony 1.0 all"
 
 
 @pytest.fixture(scope="module")
@@ -84,7 +84,7 @@ def test_exports_and_stale_cluster_warning(embedded, tmp_path, caplog):
 
     cfg, df, embs, _, cats = embedded
     created = clusters_created(cfg, embs)
-    assert set(created) == {KEY, "leiden harmony 1.0 all"}
+    assert set(created) == {KEY}
     gates = _gates(_cat("T", ["0", "1"], created=created[KEY]))
     path = tmp_path / "g.json"
     path.write_text(json.dumps(gates))

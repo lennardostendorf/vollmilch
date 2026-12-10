@@ -361,7 +361,7 @@ def main(argv=None):
     s.add_argument("--refit", action="store_true", help="train a new model instead of reusing <output>/pixels/model.npz")
     s.add_argument("-o", "--output", help="HTML path (default: <output>/pixels/pixels.html)")
 
-    s = add("embed", cmd_embed, "UMAP + Leiden (uncorrected and Harmony, one or more resolutions) on all cells or a gated population")
+    s = add("embed", cmd_embed, "UMAP + Leiden (Harmony-corrected, or uncorrected without Harmony; one or more resolutions) on all cells or a gated population")
     s.add_argument("--name", help="embedding name (default: all, or the population name)")
     s.add_argument("--gates", help="gates JSON saved from the viewer")
     s.add_argument("--population", help="embed only this population (needs --gates)")

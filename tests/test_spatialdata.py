@@ -84,11 +84,12 @@ def test_link_export(project):
     assert set(s.shapes) == {"slide_regions"} and list(s.shapes["slide_regions"].index) == ["Biopsy_A", "Biopsy_B"]
     t = s.tables["cells"]
     assert t.n_obs == len(df) and list(t.var_names) == ms.CHANNELS
-    assert {"leiden_0.5_all", "leiden_1.0_all", "leiden_harmony_0.5_all", "leiden_harmony_1.0_all",
+    assert {"leiden_harmony_0.5_all", "leiden_harmony_1.0_all",
             "population", "gate_CD3pos", "sample", "nucleus_area_um2"} <= set(t.obs.columns)
-    cats = list(t.obs["leiden_1.0_all"].cat.categories)
+    assert "leiden_1.0_all" not in t.obs.columns  # with Harmony only the corrected clusters
+    cats = list(t.obs["leiden_harmony_1.0_all"].cat.categories)
     assert cats == [str(i) for i in range(len(cats))]  # numeric order, not 0, 1, 10, ...
-    assert {"spatial", "X_umap_all", "X_umap_all_harmony"} <= set(t.obsm)
+    assert {"spatial", "X_umap_all_harmony"} <= set(t.obsm) and "X_umap_all" not in t.obsm
     assert np.allclose(t.layers["asinh"], np.arcsinh(t.X / t.var["cofactor"].to_numpy()), atol=1e-5)
     assert (t.obs["population"] == "CD3+").sum() == (df["CD3:cell:mean"] >= 300).sum()
     attrs = t.uns["spatialdata_attrs"]
