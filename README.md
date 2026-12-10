@@ -317,6 +317,17 @@ vollmilch_out/
   vollmilch.log
 ```
 
+In Python, `vollmilch.open_project` reads a finished project, for notebooks and companion packages such as burrata:
+
+```python
+from vollmilch import open_project
+p = open_project("config.yaml")
+cells = p.cells()                  # all finished samples, samples.csv columns merged
+lab = p.labels(p.samples[0])       # cell mask, covering meta["bbox"] = [y0, y1, x0, x1] of the image
+embs = p.embeddings()              # {name: cell_id, umap_*, leiden_*}
+pop = p.populations(cells, "gates.json")   # deepest gated population per cell
+```
+
 ## License
 
 MIT
