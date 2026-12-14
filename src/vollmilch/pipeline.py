@@ -45,41 +45,63 @@ def read_labels(path: Path) -> np.ndarray:
     return tifffile.imread(path)
 
 
-def process_sample(source, region, cfg, backend=None, force=False, reuse_segmentation=False):
+SEG_FILES = ("nuclei_labels.tif", "cell_labels.tif", "grid.parquet")
+FEATURE_FILES = ("cells.parquet", "thumbs.npz", "spots.parquet")
+
+
+def _read_meta(d: Path) -> dict:
+    p = d / "meta.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def is_segmented(cfg, sample: str) -> bool:
+    """The sample's masks exist (`vollmilch segment` finished it). Output of vollmilch versions before
+    the segment/extract split only says `complete`."""
+    d = cfg.sample_dir(sample)
+    m = _read_meta(d)
+    return bool(m.get("segmented") or m.get("complete")) and (d / "cell_labels.tif").exists()
+
+
+def feature_settings(cfg) -> dict:
+    """The settings `vollmilch extract` depends on; stored in meta.json, so a changed setting
+    (e.g. features.stats) makes `extract` redo the sample."""
+    s = {k: dict(cfg[k]) for k in ("features", "thumbnails", "spots")}
+    for k in ("positive_fraction", "positive_asinh"):  # applied when cells are loaded
+        s["features"].pop(k, None)
+    s["thumbnails"].pop("colors", None)  # applied in the report
+    return json.loads(json.dumps(s, default=str))
+
+
+def segment_sample(source, region, cfg, backend=None, force=False):
+    """Masks of one sample: nuclei_labels.tif + cell_labels.tif (grid mode: cell_labels.tif +
+    grid.parquet) and the QC images. Features are left to extract_sample. Returns the backend
+    (Cellpose is loaded once for all samples)."""
     d = cfg.sample_dir(region.sample)
     d.mkdir(parents=True, exist_ok=True)
-    meta_p = d / "meta.json"
-    if not force and not reuse_segmentation and meta_p.exists():
-        old = json.loads(meta_p.read_text())
-        if old.get("complete"):
-            if old.get("segmentation_mode", cfg["segmentation"]["mode"]) != cfg["segmentation"]["mode"]:
-                log.warning("%s: segmented with mode %s, the config says %s; use --force to redo", region.sample,
-                            old.get("segmentation_mode"), cfg["segmentation"]["mode"])
-            log.info("%s: done already (use --force to redo)", region.sample)
-            return backend
+    mode = cfg["segmentation"]["mode"]
+    if not force and is_segmented(cfg, region.sample):
+        old = _read_meta(d)
+        if old.get("segmentation_mode", mode) != mode:
+            log.warning("%s: segmented with mode %s, the config says %s; use --force to redo", region.sample,
+                        old.get("segmentation_mode"), mode)
+        log.info("%s: segmented already (use --force to redo)", region.sample)
+        return backend
     t0 = time.time()
     log.info("%s: region %s of image %s, %d x %d px", region.sample, region.name, region.image, region.shape[1], region.shape[0])
-    nuc_p, cell_p, grid_p = d / "nuclei_labels.tif", d / "cell_labels.tif", d / "grid.parquet"
-    grid_mode = cfg["segmentation"]["mode"] == "grid"
-    grid = None
-    if grid_mode:  # squares instead of cells: no nuclei, no Cellpose
+    for f in FEATURE_FILES:  # features of the old masks would no longer match
+        (d / f).unlink(missing_ok=True)
+    nuc_p, cell_p, grid_p = (d / f for f in SEG_FILES)
+    if mode == "grid":  # squares instead of cells: no nuclei, no Cellpose
         nuc = None
-        if reuse_segmentation and cell_p.exists() and grid_p.exists():
-            cell, grid = read_labels(cell_p), pd.read_parquet(grid_p)
-            log.info("  reusing the grid (%d squares)", int(cell.max()))
-        else:
-            cell, grid, tis, f = grid_region(source, region, cfg)
-            _write_labels(cell_p, cell)
-            grid.to_parquet(grid_p, index=False)
-            try:
-                grid_qc(source, region, cfg, cell, tis, f, cfg.out / "qc" / f"{region.sample}_grid.png")
-            except Exception as e:  # QC image is a convenience
-                log.warning("  grid QC image failed: %s", e)
-            del tis
+        cell, grid, tis, f = grid_region(source, region, cfg)
+        _write_labels(cell_p, cell)
+        grid.to_parquet(grid_p, index=False)
+        try:
+            grid_qc(source, region, cfg, cell, tis, f, cfg.out / "qc" / f"{region.sample}_grid.png")
+        except Exception as e:  # QC image is a convenience
+            log.warning("  grid QC image failed: %s", e)
+        del tis
         nuc_p.unlink(missing_ok=True)  # from an earlier run with cells
-    elif reuse_segmentation and nuc_p.exists() and cell_p.exists():
-        nuc, cell = read_labels(nuc_p), read_labels(cell_p)
-        log.info("  reusing segmentation (%d objects)", int(cell.max()))
     else:
         grid_p.unlink(missing_ok=True)
         if backend is None:
@@ -87,8 +109,51 @@ def process_sample(source, region, cfg, backend=None, force=False, reuse_segment
         nuc, cell = segment_region(source, region, cfg, backend)
         _write_labels(nuc_p, nuc)
         _write_labels(cell_p, cell)
+    try:
+        qc_overlay(source, region, nuc, cell, cfg, cfg.out / "qc" / f"{region.sample}_segmentation.png")
+    except Exception as e:  # QC image is a convenience
+        log.warning("  QC overlay failed: %s", e)
     n = int(cell.max())
-    log.info("  %d objects; extracting features", n)
+    meta = region.to_json()
+    meta.update({
+        "segmented": True, "complete": False, "n_objects": n, "pixel_size_um": source.pixel_size_um,
+        "segmentation_mode": mode, "backend": cfg["segmentation"]["backend"],
+        "image_path": source.image(region.image).path, "image_series": source.image(region.image).series,
+        "seconds_segment": round(time.time() - t0, 1),
+    })
+    if mode == "grid":
+        meta["grid"] = {k: cfg["segmentation"][k] for k in ("grid_px", "grid_min_region_fraction", "grid_min_tissue_fraction",
+                                                          "grid_tissue_threshold", "grid_tissue_smooth_um")}
+        meta["grid"]["grid_tissue_channels"] = tissue_channels(source, cfg)
+    (d / "meta.json").write_text(json.dumps(meta, indent=1))
+    log.info("%s: %d %s segmented in %.0f s", region.sample, n, "squares" if mode == "grid" else "cells", time.time() - t0)
+    return backend
+
+
+def extract_sample(source, region, cfg, force=False) -> bool:
+    """Features, thumbnails and spots of one segmented sample, from its saved masks: cells.parquet,
+    thumbs.npz, spots.parquet; meta.json then says complete. Skipped when done with the same
+    settings (features, thumbnails, spots), unless force. Returns whether it ran."""
+    d = cfg.sample_dir(region.sample)
+    if not is_segmented(cfg, region.sample):
+        raise FileNotFoundError(f"{region.sample}: not segmented yet; run `vollmilch segment` first")
+    meta = _read_meta(d)
+    settings = feature_settings(cfg)
+    if not force and meta.get("complete") and (d / "cells.parquet").exists():
+        if meta.get("feature_settings", settings) == settings:  # older output has no record: kept
+            log.info("%s: features extracted already (use --force to redo)", region.sample)
+            return False
+        log.info("%s: feature settings changed since the last extraction; extracting again", region.sample)
+    t0 = time.time()
+    grid_mode = cfg["segmentation"]["mode"] == "grid"
+    if grid_mode != (meta.get("segmentation_mode") == "grid"):
+        raise ValueError(f"{region.sample}: segmented with mode {meta.get('segmentation_mode')}, the config says "
+                         f"{cfg['segmentation']['mode']}; run `vollmilch segment --force`")
+    cell = read_labels(d / "cell_labels.tif")
+    nuc = None if grid_mode else read_labels(d / "nuclei_labels.tif")
+    grid = pd.read_parquet(d / "grid.parquet") if grid_mode else None
+    n = int(cell.max())
+    log.info("%s: %d objects; extracting features", region.sample, n)
     rng = np.random.default_rng(sample_seed(region.sample, cfg["embedding"].get("seed", 0)))
     df, thumbs = extract_features(source, region, nuc, cell, cfg, rng, grid=grid)
     spot_summary = None
@@ -112,42 +177,35 @@ def process_sample(source, region, cfg, backend=None, force=False, reuse_segment
     df.insert(1, "sample", region.sample)
     df.insert(2, "image", region.image)
     df.to_parquet(d / "cells.parquet", index=False)
+    (d / "thumbs.npz").unlink(missing_ok=True)
     if len(thumbs["ids"]):
         np.savez_compressed(
             d / "thumbs.npz", ids=thumbs["ids"], channels=np.array(thumbs["channels"]),
             outlines=thumbs.get("outlines"), half=thumbs["half"], bin=thumbs.get("bin", 1),
             **{f"img_{i}": thumbs["imgs"][c] for i, c in enumerate(thumbs["channels"])},
         )
-    try:
-        qc_overlay(source, region, nuc, cell, cfg, cfg.out / "qc" / f"{region.sample}_segmentation.png")
-    except Exception as e:  # QC image is a convenience
-        log.warning("  QC overlay failed: %s", e)
-    meta = region.to_json()
-    meta.update({
-        "complete": True, "n_objects": n, "pixel_size_um": source.pixel_size_um,
-        "segmentation_mode": cfg["segmentation"]["mode"], "backend": cfg["segmentation"]["backend"],
-        "image_path": source.image(region.image).path, "image_series": source.image(region.image).series,
-        "seconds": round(time.time() - t0, 1),
-    })
-    if grid_mode:
-        meta["grid"] = {k: cfg["segmentation"][k] for k in ("grid_px", "grid_min_region_fraction", "grid_min_tissue_fraction",
-                                                          "grid_tissue_threshold", "grid_tissue_smooth_um")}
-        meta["grid"]["grid_tissue_channels"] = tissue_channels(source, cfg)
+    meta.update({"segmented": True, "complete": True, "n_objects": n, "feature_settings": settings,
+                 "seconds_extract": round(time.time() - t0, 1)})
+    meta.pop("spots", None)
+    meta.pop("spot_settings", None)
     if spot_summary:
         meta["spots"] = spot_summary
         meta["spot_settings"] = {k: v for k, v in cfg["spots"].items()}
-    meta_p.write_text(json.dumps(meta, indent=1))
-    log.info("%s: %d %s in %.0f s", region.sample, n, "squares" if grid_mode else "cells", time.time() - t0)
-    return backend
+    (d / "meta.json").write_text(json.dumps(meta, indent=1))
+    log.info("%s: features of %d %s in %.0f s", region.sample, n, "squares" if grid_mode else "cells", time.time() - t0)
+    return True
 
 
-def run_segmentation(cfg, samples=None, force=False, reuse_segmentation=False):
+def _open_regions(cfg, samples=None):
+    """(source, regions), optionally only the named samples (sample or region name). PNG sources:
+    writes the OME-TIFF that QuPath opens, once."""
     source = open_source(cfg)
     regions = get_regions(cfg, source)
     if samples:
         want = set(samples)
         regions = [r for r in regions if r.sample in want or r.name in want]
         if not regions:
+            source.close()
             raise ValueError(f"none of {sorted(want)} found")
     if isinstance(source, PngFolderSource):
         for im in source.images:
@@ -155,13 +213,42 @@ def run_segmentation(cfg, samples=None, force=False, reuse_segmentation=False):
             if not p.exists():
                 source.write_ome_tiff(im.name, p)
                 log.info("wrote %s (open this in QuPath)", p)
-    (cfg.out).mkdir(parents=True, exist_ok=True)
+    return source, regions
+
+
+def run_segmentation(cfg, samples=None, force=False, reuse_segmentation=False, extract=True):
+    """`vollmilch segment`: the masks of every sample (resumable), then, with extract (the default
+    here; the command line's `--extract`), the features (run_extraction). reuse_segmentation: keep
+    the masks and only extract again (former `segment --reuse-segmentation`; now `vollmilch extract`)."""
+    if reuse_segmentation:
+        return run_extraction(cfg, samples, force=True)
+    source, regions = _open_regions(cfg, samples)
+    cfg.out.mkdir(parents=True, exist_ok=True)
     (cfg.out / "regions.json").write_text(json.dumps([r.to_json() for r in get_regions(cfg, source)], indent=1))
     log.info("%d samples, %d channels, %.4f µm/px", len(regions), len(source.channel_names), source.pixel_size_um)
     backend = None
-    for r in regions:
-        backend = process_sample(source, r, cfg, backend, force=force, reuse_segmentation=reuse_segmentation)
-    source.close()
+    try:
+        for r in regions:
+            backend = segment_sample(source, r, cfg, backend, force=force)
+    finally:
+        source.close()
+    if extract:
+        run_extraction(cfg, samples, force=force)
+
+
+def run_extraction(cfg, samples=None, force=False):
+    """`vollmilch extract`: features, thumbnails and spots of every segmented sample, from the saved
+    masks. Samples done with the same settings are skipped (force: redo all)."""
+    source, regions = _open_regions(cfg, samples)
+    todo = [r for r in regions if is_segmented(cfg, r.sample)]
+    missing = [r.sample for r in regions if not is_segmented(cfg, r.sample)]
+    if missing:
+        log.warning("not segmented yet (run `vollmilch segment`): %s", ", ".join(missing))
+    try:
+        for r in todo:
+            extract_sample(source, r, cfg, force=force)
+    finally:
+        source.close()
     if cfg["spots"].get("channels"):
         from .spots import write_summary
 
@@ -280,7 +367,7 @@ def samples_table_issues(cfg, samples) -> list[str]:
 def load_cells(cfg, samples=None) -> pd.DataFrame:
     names = samples or completed_samples(cfg)
     if not names:
-        raise FileNotFoundError(f"no finished samples in {cfg.out / 'samples'}; run `vollmilch segment` first")
+        raise FileNotFoundError(f"no samples with features in {cfg.out / 'samples'}; run `vollmilch segment` and `vollmilch extract` first")
     df = pd.concat([pd.read_parquet(cfg.sample_dir(s) / "cells.parquet") for s in names], ignore_index=True)
     st = load_samples_table(cfg)
     if st is not None:

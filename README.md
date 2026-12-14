@@ -56,7 +56,8 @@ cd my_project
 vollmilch init                                  # questions; or --mute [--type qptiff|ome_tiff|ome_zarr|png_folder]
 vollmilch inspect config.yaml                   # channels, pixel size, samples; checks channel names
 vollmilch samples config.yaml --columns condition,patient   # optional: samples.csv for the experimental design
-vollmilch segment config.yaml                   # resumable; --samples A,B  --force  --reuse-segmentation
+vollmilch segment config.yaml                   # masks + QC images; resumable; --samples A,B  --force  --extract
+vollmilch extract config.yaml                   # features, thumbnails, spots from the masks; resumable; --samples  --force
 vollmilch cofactors config.yaml                 # optional: tune asinh cofactors -> vollmilch_out/cofactors/cofactors.html
 vollmilch embed config.yaml
 vollmilch report config.yaml                    # -> vollmilch_out/report.html
@@ -64,7 +65,7 @@ vollmilch report config.yaml                    # -> vollmilch_out/report.html
 vollmilch export config.yaml 261214_report_gates.json  # -> vollmilch_out/export/261214_report_gates/
 ```
 
-`vollmilch run config.yaml` does segment + embed + report in one go. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spe config.yaml` to a SpatialExperiment, `vollmilch to_spatialdata config.yaml` to SpatialData, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below). `segmentation.mode: grid` analyses squares of tissue instead of cells (see Segmentation).
+`vollmilch run config.yaml` does segment + extract + embed + report in one go. `segment` only makes the masks (check `vollmilch_out/qc/` before going on); `extract` measures the cells from them. Changing `features`, `thumbnails` or `spots` needs only `vollmilch extract` again: samples whose settings changed are redone, `--force` redoes all. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spe config.yaml` to a SpatialExperiment, `vollmilch to_spatialdata config.yaml` to SpatialData, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below). `segmentation.mode: grid` analyses squares of tissue instead of cells (see Segmentation).
 
 To try it without your own data, on a synthetic slide with two biopsies (the report ends up in `demo_out/report.html`):
 
@@ -132,7 +133,7 @@ segmentation:
 ## Features (`samples/<sample>/cells.parquet`)
 
 - `<marker>:<compartment>:<stat>`: raw intensity (stats `mean`, the default, `median`, `max`, `sd`, or any percentile `p1` … `p99`, e.g. `p90`, `p99`) in `nucleus`, `cell`, `cytoplasm`. The median ignores bright specks and signal spilling in from neighbours: set `features.stats: [median]` (embedding and viewer then use it too). In background-subtracted images (most pixels exactly 0, e.g. MELC), though, a cell's median is 0 unless more than half of its pixels are stained, which loses membrane markers and small stained areas: keep `mean` there.
-- `<marker>:<compartment>:pos`: the share of the object's pixels above 0, always extracted (output from older versions gets it with `vollmilch segment --reuse-segmentation`). Add `pos` to `report.stats` to plot it per marker.
+- `<marker>:<compartment>:pos`: the share of the object's pixels above 0, always extracted (output from older versions gets it with `vollmilch extract --force`). Add `pos` to `report.stats` to plot it per marker.
 - `nucleus:*`: area, perimeter, circularity, eccentricity, solidity, axes, aspect ratio; DAPI integrated intensity, CV, gradient, local SD, bright-chromatin fraction
 - `cell:*`: the same shape features, plus nucleus/cell area ratio
 - `x_px, y_px` (image pixels) and `x_um, y_um`
@@ -145,7 +146,7 @@ Tables are Parquet (`arrow::read_parquet()` in R). The viewer and the embedding 
 
 ## Spots
 
-For RNA FISH or other punctate stains, list the channels in `spots.channels` (`vollmilch init` does not ask for them); `vollmilch segment` then detects spots in them:
+For RNA FISH or other punctate stains, list the channels in `spots.channels` (`vollmilch init` does not ask for them); `vollmilch extract` then detects spots in them:
 
 1. The channel is smoothed (`sigma_px`) and broad background is removed with a white top-hat of radius `background_um` (choose it larger than a spot, or than a nuclear RNA cloud).
 2. Spots are local maxima above a threshold: `threshold: auto` = median + `k` × MAD of the top-hat inside the region (in background-subtracted images, where most pixels are exactly 0, of the positive values), or a fixed number.
@@ -154,7 +155,7 @@ For RNA FISH or other punctate stains, list the channels in `spots.channels` (`v
 
 Per cell: `spots:<channel>:count`, `sum_integ`, the brightest spot's `top_integ`, `top_peak`, `top_area`, `top_depth` (0 without a spot), and `tophat_max` (brightest top-hat pixel in the object, independent of the threshold). They appear in the viewer as the group *Spots: <channel>*, so a spot-positive gate is a gate on e.g. `count` × `top_integ`. Thumbnails mark the detected spots with cyan rings (*spots* next to *outline*).
 
-Check `vollmilch_out/qc/<sample>_spots_<channel>.png` (orange rings: spots in an object, cyan: outside) and `vollmilch_out/spots/summary.csv`: threshold, spot counts, % of objects with a spot, spot density outside objects, and `pct_chance`, the % of objects that would catch at least one spot by chance at that density (a baseline for "has a spot" gates). To try another `k` or threshold without segmenting again: `vollmilch segment --reuse-segmentation`.
+Check `vollmilch_out/qc/<sample>_spots_<channel>.png` (orange rings: spots in an object, cyan: outside) and `vollmilch_out/spots/summary.csv`: threshold, spot counts, % of objects with a spot, spot density outside objects, and `pct_chance`, the % of objects that would catch at least one spot by chance at that density (a baseline for "has a spot" gates). To try another `k` or threshold without segmenting again: `vollmilch extract`.
 
 ## Cofactors
 
@@ -166,14 +167,14 @@ transform:
   cofactors: cofactors.csv    # columns marker,cofactor (others ignored); or a mapping {CD3: 20}
 ```
 
-The file may be named in the config before it exists, e.g. right after `vollmilch init`. Until it does, `init`, `inspect`, `segment`, `pixels` and `cofactors` run normally (they don't use cofactors), and `embed`, `report`, `export`, `to_seurat`, `to_spe` and `run` stop and say so. Once every sample is segmented, `vollmilch cofactors` saves its suggestions to that file, so the pipeline can go on right away; to change them, save the viewer's table over it. An existing file is never overwritten.
+The file may be named in the config before it exists, e.g. right after `vollmilch init`. Until it does, `init`, `inspect`, `segment`, `extract`, `pixels` and `cofactors` run normally (they don't use cofactors), and `embed`, `report`, `export`, `to_seurat`, `to_spe` and `run` stop and say so. Once every sample is extracted, `vollmilch cofactors` saves its suggestions to that file, so the pipeline can go on right away; to change them, save the viewer's table over it. An existing file is never overwritten.
 
 Values well below the cofactor stay near-linear and compressed around 0, values above it are log-scaled. The suggestion is computed per sample (▲ on each ridge); the marker suggestion is the median over samples. The rule depends on `transform.background_subtracted` (asked by `vollmilch init`; default `false`):
 
 - **`false`, measurable background** (raw or offset intensities): background mode + 3 × background SD, measured on the low side of the histogram peak, where positive cells don't reach. On simulated data this gives the usual values: about 5 for CyTOF-like counts, 1–5 for IMC-like counts, and just above the offset for raw fluorescence. Saturated pixels are ignored. If the tallest peak is not background (a marker on most cells), the viewer warns.
-- **`true`, background subtracted** (background set to exactly 0, as in the standard MELC preprocessing): every marker's cofactor is the **1st percentile of its positive (> 0) cell values**. This is not guessed from the data: a few cells at exactly 0 also occur in images that are not subtracted. If many values are exactly 0 while the setting is `false`, the log and the viewer point to it. This puts every cell with any signal into the log-scaled range, well apart from the cells at 0. `--subtracted p1-pixels` uses the 1st percentile of the positive pixel values instead: larger cofactors (about the faintest stain that survived the subtraction), so cells with only a few stray positive pixels stay near 0; it also works before segmentation. With the default rule, run `vollmilch cofactors` after segmenting.
+- **`true`, background subtracted** (background set to exactly 0, as in the standard MELC preprocessing): every marker's cofactor is the **1st percentile of its positive (> 0) cell values**. This is not guessed from the data: a few cells at exactly 0 also occur in images that are not subtracted. If many values are exactly 0 while the setting is `false`, the log and the viewer point to it. This puts every cell with any signal into the log-scaled range, well apart from the cells at 0. `--subtracted p1-pixels` uses the 1st percentile of the positive pixel values instead: larger cofactors (about the faintest stain that survived the subtraction), so cells with only a few stray positive pixels stay near 0; it also works before segmentation. With the default rule, run `vollmilch cofactors` after `vollmilch extract`.
 
-- `--from auto` (default) uses the cells once every sample is segmented, otherwise pixels.
+- `--from auto` (default) uses the cells once every sample is extracted, otherwise pixels.
 - `--subtracted p1-cells|p1-pixels`: the rule when `transform.background_subtracted` is `true` (default `p1-cells`).
 - `--from pixels` samples up to `--max-pixels` pixels per sample in random windows inside the regions, so it works before segmentation. Pixels are noisier than cell means, so these suggestions err on the high side.
 - `--from cells` uses the segmented cells' intensities (`embedding.compartment`/`stat`), the values that are actually transformed.

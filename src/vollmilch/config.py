@@ -118,7 +118,7 @@ def require_cofactors(cfg: Config) -> None:
         cfg_name = Path(cfg["_config_path"]).name
         raise ValueError(
             f"transform.cofactors: {tr['_cofactors_file']} does not exist yet. Run `vollmilch cofactors {cfg_name}` "
-            f"once every sample is segmented: it saves the suggested cofactors there, and its viewer lets you tune "
+            f"once every sample is extracted: it saves the suggested cofactors there, and its viewer lets you tune "
             f"them. Or remove transform.cofactors to use transform.cofactor ({tr.get('cofactor', 5)}) for every marker.")
 
 

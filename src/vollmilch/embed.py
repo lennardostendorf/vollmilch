@@ -43,7 +43,7 @@ def embedding_markers(df, cfg, markers=None):
     miss = [c for c in cols if c not in df.columns]
     if miss:
         raise KeyError(f"embedding features not in the cell table: {miss}. If the samples were segmented with other "
-                       "features.stats, run `vollmilch segment --reuse-segmentation` (keeps the masks)")
+                       "features.stats, run `vollmilch extract` (keeps the masks)")
     return ms, cols
 
 
@@ -79,7 +79,7 @@ def positive_counts(df, cfg) -> dict[str, np.ndarray]:
         out[f"{comp}:n_positive"] = n
     if missing:
         log.warning("no :%s columns in %s for the number of positive markers (segmented with an older vollmilch?): "
-                    "run `vollmilch segment --reuse-segmentation`", stat, "/".join(missing))
+                    "run `vollmilch extract`", stat, "/".join(missing))
     return out
 
 

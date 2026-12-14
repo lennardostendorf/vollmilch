@@ -170,6 +170,8 @@ def test_pipeline_report_export(tmp_path, scene):
     # spots switched off: a rerun removes the spot table and columns
     (tmp_path / "config.yaml").write_text((tmp_path / "config.yaml").read_text().replace("spots: {channels: [FISH]}\n", ""))
     cfg = load_config(tmp_path / "config.yaml")
-    run_segmentation(cfg, reuse_segmentation=True)
+    from vollmilch.pipeline import run_extraction
+
+    run_extraction(cfg)  # the spots settings changed: extracted again without --force
     assert not (sd / "spots.parquet").exists()
     assert not any(c.startswith("spots:") for c in load_cells(cfg).columns)
