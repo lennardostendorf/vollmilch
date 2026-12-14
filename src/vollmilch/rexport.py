@@ -3,6 +3,9 @@ that an R script turns into a Seurat object or a SpatialExperiment.
 
     matrix.mtx.gz features.tsv.gz barcodes.tsv.gz   raw intensities, markers x cells (10x layout, Read10X reads it)
     asinh.mtx.gz                                    asinh(intensity / cofactor)
+    matrix_<measure>.mtx.gz asinh_<measure>.mtx.gz  the same for every further measure (measures.also), e.g.
+                                                    matrix_nucleus_mean.mtx.gz; pos has no asinh file
+    measures.csv.gz                                 measure, compartment, stat, main, counts and asinh file
     markers.csv.gz                                  feature, marker, compartment, stat, cofactor
     metadata.csv.gz                                 sample, position, morphology, Leiden (leiden_<res>_<embedding>), populations
     reduction_<name>.csv.gz                         umap_<embedding>[_harmony], spatial (x, -y in um)
@@ -26,7 +29,7 @@ from scipy import io, sparse
 
 from .gating import load_embeddings
 from .pipeline import load_cells
-from .tables import cell_matrix, cell_metadata, embedding_coords
+from .tables import cell_matrix, cell_metadata, embedding_coords, extra_measures, measure_name
 
 log = logging.getLogger("vollmilch")
 
@@ -40,18 +43,38 @@ def r_has(pkg: str) -> bool:
     return r.returncode == 0
 
 
-def write_r_files(cfg, out: Path, gates_path=None, compartment=None, stat=None, samples=None) -> dict:
-    """Writes the files above into `out`; returns {"n": cells, "markers", "compartment", "stat"}."""
+def _mtx(path: Path, M: np.ndarray) -> None:
+    """cells x markers -> Matrix Market, markers x cells; zeros are not stored (background-subtracted
+    data is sparse)."""
+    with gzip.open(path, "wb") as fh:
+        io.mmwrite(fh, sparse.coo_matrix(M.T), precision=6)
+
+
+def write_r_files(cfg, out: Path, gates_path=None, compartment=None, stat=None, samples=None,
+                  main_only=False) -> dict:
+    """Writes the files above into `out`; returns {"n": cells, "markers", "compartment", "stat",
+    "measures": names of the further measures}. main_only: only the main measure."""
     df = load_cells(cfg, samples)
     markers, comp, stat, X, cf = cell_matrix(cfg, df, compartment, stat)
     out.mkdir(parents=True, exist_ok=True)
+    for old in list(out.glob("matrix_*.mtx.gz")) + list(out.glob("asinh_*.mtx.gz")):
+        old.unlink()  # from an earlier export with other measures
     cells = df["cell_id"].astype(str).to_numpy()
 
-    # --- matrices, markers x cells; zeros are not stored (background-subtracted data is sparse)
+    # --- matrices, markers x cells
     feats = [m.replace("_", "-") for m in markers]  # Seurat replaces underscores in feature names anyway
-    for name, M in (("matrix.mtx.gz", X), ("asinh.mtx.gz", np.arcsinh(X / cf))):
-        with gzip.open(out / name, "wb") as fh:
-            io.mmwrite(fh, sparse.coo_matrix(M.T), precision=6)
+    _mtx(out / "matrix.mtx.gz", X)
+    _mtx(out / "asinh.mtx.gz", np.arcsinh(X / cf))
+    mrows = [{"measure": measure_name(comp, stat), "compartment": comp, "stat": stat, "main": True,
+             "counts": "matrix.mtx.gz", "asinh": "asinh.mtx.gz"}]
+    for e in [] if main_only else extra_measures(cfg, df, comp, stat):
+        a = None if e["stat"] == "pos" else f"asinh_{e['name']}.mtx.gz"
+        _mtx(out / f"matrix_{e['name']}.mtx.gz", e["X"])
+        if a:
+            _mtx(out / a, np.arcsinh(e["X"] / cf))
+        mrows.append({"measure": e["name"], "compartment": e["compartment"], "stat": e["stat"], "main": False,
+                     "counts": f"matrix_{e['name']}.mtx.gz", "asinh": a})
+    pd.DataFrame(mrows).to_csv(out / "measures.csv.gz", index=False)
     with gzip.open(out / "features.tsv.gz", "wt") as fh:
         fh.writelines(f"{f}\t{m}\tAntibody Capture\n" for f, m in zip(feats, markers))
     with gzip.open(out / "barcodes.tsv.gz", "wt") as fh:
@@ -79,7 +102,8 @@ def write_r_files(cfg, out: Path, gates_path=None, compartment=None, stat=None, 
                      "pixel_size_um": m.get("pixel_size_um"), "image_series": m.get("image_series", 0),
                      "source_type": cfg["source"].get("type"), "image_path": os.path.abspath(p) if p else None})
     pd.DataFrame(rows).to_csv(out / "images.csv.gz", index=False)
-    return {"n": len(cells), "markers": markers, "compartment": comp, "stat": stat}
+    return {"n": len(cells), "markers": markers, "compartment": comp, "stat": stat,
+            "measures": [r["measure"] for r in mrows[1:]]}
 
 
 def dated(name: str) -> str:

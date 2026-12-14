@@ -2,7 +2,8 @@
 plus make_spe.R, which builds <YYMMDD>_spe.rds (today's date) when R with SpatialExperiment is installed.
 
     spe/
-      matrix.mtx.gz features.tsv.gz barcodes.tsv.gz asinh.mtx.gz   assays counts and asinh
+      matrix.mtx.gz features.tsv.gz barcodes.tsv.gz asinh.mtx.gz   assays counts and asinh (main measure)
+      matrix_<measure>.mtx.gz asinh_<measure>.mtx.gz               assays <measure>, <measure>_asinh (measures.also)
       markers.csv.gz                                               rowData (marker, compartment, stat, cofactor)
       metadata.csv.gz                                              colData (sample_id = sample)
       reduction_umap_*.csv.gz                                      reducedDims
@@ -26,13 +27,14 @@ def spe_available() -> bool:
     return r_has("SpatialExperiment")
 
 
-def to_spe(cfg, out_dir=None, gates_path=None, compartment=None, stat=None, samples=None, rds=True) -> Path:
+def to_spe(cfg, out_dir=None, gates_path=None, compartment=None, stat=None, samples=None, rds=True,
+           main_only=False) -> Path:
     out = Path(out_dir) if out_dir else cfg.out / "spe"
-    info = write_r_files(cfg, out, gates_path, compartment, stat, samples)
+    info = write_r_files(cfg, out, gates_path, compartment, stat, samples, main_only=main_only)
     name = dated("spe.rds")
     script = write_script(out, "make_spe.R", version=__version__, rds=name)
-    log.info("SpatialExperiment files for %d cells x %d markers (%s %s) in %s", info["n"], len(info["markers"]),
-             info["compartment"], info["stat"], out)
+    log.info("SpatialExperiment files for %d cells x %d markers (%s %s%s) in %s", info["n"], len(info["markers"]),
+             info["compartment"], info["stat"], "; also " + ", ".join(info["measures"]) if info["measures"] else "", out)
     if rds:
         run_script(script, out, name, "SpatialExperiment")
     return out

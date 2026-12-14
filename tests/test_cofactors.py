@@ -224,10 +224,23 @@ def test_to_seurat(synthetic):
     assert np.allclose(counts[feats.index("CD3")], df["CD3:cell:mean"], rtol=1e-5)
     assert np.allclose(data, np.arcsinh(counts / 5), rtol=1e-4, atol=1e-6)  # default cofactor 5
     assert "nucleus_area_um2" in meta.columns and not any(":" in c for c in meta.columns)
+    # every measure: the nucleus mean too (config default without `measures`: cell mean + nucleus mean)
+    mt = pd.read_csv(out / "measures.csv.gz")
+    assert mt["measure"].tolist() == ["cell_mean", "nucleus_mean"]
+    with gzip.open(out / "matrix_nucleus_mean.mtx.gz") as fh:
+        nm = io.mmread(fh).toarray()
+    assert np.allclose(nm[feats.index("CD3")], np.nan_to_num(df["CD3:nucleus:mean"]), rtol=1e-5)
     if rds:
-        r = subprocess.run(["Rscript", "-e", f'suppressMessages(library(SeuratObject)); o <- readRDS("{next(out.glob("*_seurat.rds"))}"); cat(ncol(o), nrow(o), Reductions(o))'],
+        r = subprocess.run(["Rscript", "-e", f'suppressMessages(library(SeuratObject)); o <- readRDS("{next(out.glob("*_seurat.rds"))}"); '
+                            'cat(ncol(o), nrow(o), Reductions(o), "|", Assays(o), "|", DefaultAssay(o), "|", '
+                            'round(sum(LayerData(o, assay = "nucleus_mean", layer = "counts")["CD3", ]), 1), "|", '
+                            'round(sum(LayerData(o, assay = "nucleus_mean", layer = "data")["CD3", ]), 3))'],
                            capture_output=True, text=True)
-        assert r.stdout.split()[:3] == [str(len(cells)), str(len(feats)), "spatial"], r.stdout + r.stderr
+        parts = [p.split() for p in r.stdout.split("|")]
+        assert parts[0][:3] == [str(len(cells)), str(len(feats)), "spatial"], r.stdout + r.stderr
+        assert parts[1] == ["Protein", "nucleus_mean"] and parts[2] == ["Protein"]
+        assert abs(float(parts[3][0]) - np.nansum(df["CD3:nucleus:mean"])) < 1
+        assert abs(float(parts[4][0]) - np.nansum(np.arcsinh(df["CD3:nucleus:mean"] / 5))) < 0.01
 
 
 def test_config_stats_follow_features(synthetic):

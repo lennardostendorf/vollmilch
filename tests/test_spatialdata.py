@@ -92,6 +92,10 @@ def test_link_export(project):
     assert cats == [str(i) for i in range(len(cats))]  # numeric order, not 0, 1, 10, ...
     assert {"spatial", "X_umap_all_harmony"} <= set(t.obsm) and "X_umap_all" not in t.obsm
     assert np.allclose(t.layers["asinh"], np.arcsinh(t.X / t.var["cofactor"].to_numpy()), atol=1e-5)
+    # further measures as layers (default without `measures`: nucleus mean); no nucleus: 0
+    assert {"nucleus_mean", "nucleus_mean_asinh"} <= set(t.layers) and t.uns["vollmilch"]["measures"] == ["nucleus_mean"]
+    k = list(t.var_names).index("CD3")
+    assert np.allclose(t.layers["nucleus_mean"][:, k], np.nan_to_num(df["CD3:nucleus:mean"]), rtol=1e-5)
     assert (t.obs["population"] == "CD3+").sum() == (df["CD3:cell:mean"] >= 300).sum()
     attrs = t.uns["spatialdata_attrs"]
     assert attrs["region_key"] == "region" and attrs["instance_key"] == "object_id"

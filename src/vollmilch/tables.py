@@ -39,6 +39,30 @@ def cell_matrix(cfg, df, compartment=None, stat=None):
     return markers, comp, stat, np.nan_to_num(X), np.array([cofactor(cfg, m) for m in markers])
 
 
+def measure_name(comp: str, stat: str) -> str:
+    """Name of a further measure's assay or layer: cell_median, nucleus_mean."""
+    return f"{comp}_{stat}"
+
+
+def extra_measures(cfg, df, main_comp: str, main_stat: str) -> list[dict]:
+    """The other measures (cfg['_measures'], see `measures` in the config) that are in the cell
+    table, as {"name", "compartment", "stat", "X"} with X raw values (cells x markers, NaN -> 0:
+    e.g. nucleus values of cells without a nucleus; `has_nucleus` in the metadata tells them apart).
+    `pos` (share of pixels > 0) has no asinh version."""
+    markers = marker_names(df)
+    out = []
+    for comp, stat in cfg.get("_measures") or []:
+        if (comp, stat) == (main_comp, main_stat):
+            continue
+        cols = [f"{m}:{comp}:{stat}" for m in markers]
+        if not markers or any(c not in df.columns for c in cols):
+            log.warning("measure %s %s is not in the cell table; run `vollmilch extract`", comp, stat)
+            continue
+        out.append({"name": measure_name(comp, stat), "compartment": comp, "stat": stat,
+                    "X": np.nan_to_num(df[cols].to_numpy(np.float64))})
+    return out
+
+
 def leiden_meta_name(emb: str, res: str, harmony: bool) -> str:
     """Leiden column in the exports: leiden_1.0_all, leiden_harmony_1.0_all."""
     return f"leiden_{'harmony_' if harmony else ''}{res}_{emb}"
