@@ -1,7 +1,9 @@
 """Export to scverse SpatialData (`vollmilch to_spatialdata`), and reading it back with the images.
 
     <YYMMDD>_spatialdata.zarr  (today's date)
-      tables/cells            AnnData: X raw intensities, layers["asinh"], obs = sample, position,
+      tables/cells            AnnData: X raw intensities, layers["asinh"] (main measure), layers
+                              ["<measure>"] and ["<measure>_asinh"] per further measure (measures.also,
+                              e.g. nucleus_mean), obs = sample, position,
                               morphology, leiden_<res>_<embedding>, populations; obsm spatial + UMAPs;
                               annotates the <sample>_cells labels (region, object_id)
       labels/<sample>_cells   cell and nucleus masks of each sample (its region's bounding box)
@@ -38,7 +40,7 @@ from .gating import load_embeddings
 from .pipeline import completed_samples, load_cells, read_labels
 from .rexport import dated
 from .sources import open_source
-from .tables import cell_matrix, cell_metadata, embedding_coords
+from .tables import cell_matrix, cell_metadata, embedding_coords, extra_measures
 
 log = logging.getLogger("vollmilch")
 
@@ -141,7 +143,7 @@ def _source_record(cfg, store: Path) -> dict:
 
 
 def to_spatialdata(cfg, out_path=None, gates_path=None, images="link", compartment=None, stat=None,
-                   samples=None, overwrite=False) -> Path:
+                   samples=None, overwrite=False, main_only=False) -> Path:
     _need()
     import anndata as ad
     import geopandas as gpd
@@ -217,10 +219,16 @@ def to_spatialdata(cfg, out_path=None, gates_path=None, images="link", compartme
     var = pd.DataFrame({"marker": markers, "cofactor": cf}, index=pd.Index(valid_names(markers), dtype=str))
     t = ad.AnnData(X=X.astype(np.float32), obs=meta, var=var,
                    layers={"asinh": np.arcsinh(X / cf).astype(np.float32)})
+    extra = [] if main_only else extra_measures(cfg, df, comp, stat)
+    for e in extra:
+        t.layers[e["name"]] = e["X"].astype(np.float32)
+        if e["stat"] != "pos":
+            t.layers[f"{e['name']}_asinh"] = np.arcsinh(e["X"] / cf).astype(np.float32)
     t.obsm["spatial"] = df[["x_um", "y_um"]].to_numpy(np.float64)
     for k, u in embedding_coords(df, embs).items():
         t.obsm[f"X_{k}"] = u
-    t.uns["vollmilch"] = {"compartment": comp, "stat": stat, "spatial_units": "um"}
+    t.uns["vollmilch"] = {"compartment": comp, "stat": stat, "spatial_units": "um",
+                          "measures": [e["name"] for e in extra]}
     regions = sorted(meta["region"].cat.categories)
     missing = [r for r in regions if r not in labels]
     if missing:

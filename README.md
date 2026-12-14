@@ -258,10 +258,11 @@ vollmilch to_seurat config.yaml --gates gates.json   # -> vollmilch_out/seurat/<
 
 writes a [Seurat](https://satijalab.org/seurat/) object if R with Seurat (v5) is installed, otherwise the files to build one (`Rscript make_seurat.R` in that folder, or `Read10X()` by hand):
 - assay `Protein` (`--assay`): `counts` = raw per-cell intensities, `data` = `asinh(intensity / cofactor)` with vollmilch's cofactors. Values: the main measure (`measures.main`), or `--compartment` / `--stat`.
+- one more assay per further measure (`measures.also`), named like `nucleus_mean` or `cell_median`, with the same `counts` and `data` layers (for `pos`, `data` is the share itself). Cells without a nucleus have 0 in the nucleus assays (`has_nucleus` in the metadata tells them apart); the cofactors are the same as for the main measure. `--main-only` leaves them out.
 - metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_harmony_<res>_<embedding>`, or `leiden_<res>_<embedding>` without Harmony), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
 - reductions: every UMAP (`umap_all_harmony`, or `umap_all` without Harmony, …; cells outside a subsampled embedding are `NA`) and `spatial` (x and −y in µm, so `DimPlot(obj, reduction = "spatial")` shows the tissue as in the image).
 
-The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes.tsv.gz`), plus `asinh.mtx.gz`, `metadata.csv.gz`, `reduction_*.csv.gz`, `markers.csv.gz` (cofactor per marker) and `images.csv.gz` (source image per sample). Zeros are not stored, so background-subtracted data stays small.
+The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes.tsv.gz`), plus `asinh.mtx.gz`, `matrix_<measure>.mtx.gz` and `asinh_<measure>.mtx.gz` per further measure (listed in `measures.csv.gz`), `metadata.csv.gz`, `reduction_*.csv.gz`, `markers.csv.gz` (cofactor per marker) and `images.csv.gz` (source image per sample). Zeros are not stored, so background-subtracted data stays small.
 
 ## To SpatialExperiment
 
@@ -270,7 +271,7 @@ vollmilch to_spe config.yaml --gates gates.json   # -> vollmilch_out/spe/<YYMMDD
 ```
 
 writes a Bioconductor [SpatialExperiment](https://bioconductor.org/packages/SpatialExperiment/) if R with SpatialExperiment is installed, otherwise the same files as for Seurat (`Rscript make_spe.R` in that folder builds it later):
-- assays `counts` = raw per-cell intensities and `asinh` = `asinh(intensity / cofactor)`; `rowData` = compartment, stat and cofactor per marker.
+- assays `counts` = raw per-cell intensities and `asinh` = `asinh(intensity / cofactor)` of the main measure, plus `<measure>` and `<measure>_asinh` for every further measure (e.g. `nucleus_mean`, `nucleus_mean_asinh`; `--main-only` leaves them out); `rowData` = compartment, stat and cofactor per marker.
 - `colData`: the same columns as the Seurat metadata (`sample_id` = sample, position in px, morphology, `leiden_<res>_<embedding>`, populations and gates). `colLabels`: populations, else the last Leiden clustering.
 - `spatialCoords`: `x_um`, `y_um` as in the image (y downwards, like QuPath).
 - `reducedDims`: every UMAP (`umap_all_harmony`, or `umap_all` without Harmony, …; `NA` outside a subsampled embedding).
@@ -285,7 +286,7 @@ vollmilch to_spatialdata config.yaml --gates gates.json   # -> vollmilch_out/<YY
 ```
 
 writes a [SpatialData](https://spatialdata.scverse.org) store for scverse tools (squidpy, spatialdata-plot, napari-spatialdata). Install with the `spatial` extra (see Install).
-- table `cells` (AnnData): `X` = raw intensities, `layers["asinh"]` with vollmilch's cofactors (`var["cofactor"]`); `obs` = the same columns as the Seurat metadata (sample, position, morphology, `leiden_<res>_<embedding>`, populations and gates), `obsm["spatial"]` (x/y in µm) and `obsm["X_umap_<embedding>[_harmony]"]`. The table annotates the cell masks (`region` = `<sample>_cells`, `object_id` = label value), so masks can be coloured by any column. Names must be plain in SpatialData: a gate `CD3+` becomes `gate_CD3pos`.
+- table `cells` (AnnData): `X` = raw intensities of the main measure, `layers["asinh"]` with vollmilch's cofactors (`var["cofactor"]`), and `layers["<measure>"]`, `layers["<measure>_asinh"]` for every further measure (e.g. `nucleus_mean`; listed in `uns["vollmilch"]["measures"]`; `--main-only` leaves them out); `obs` = the same columns as the Seurat metadata (sample, position, morphology, `leiden_<res>_<embedding>`, populations and gates), `obsm["spatial"]` (x/y in µm) and `obsm["X_umap_<embedding>[_harmony]"]`. The table annotates the cell masks (`region` = `<sample>_cells`, `object_id` = label value), so masks can be coloured by any column. Names must be plain in SpatialData: a gate `CD3+` becomes `gate_CD3pos`.
 - labels `<sample>_cells` and `<sample>_nuclei`: the masks, placed at the sample's position in its image (grid mode: only `<sample>_cells`, the squares).
 - shapes `<image>_regions`: the region outlines.
 - coordinate systems: one per source image, named after it, in µm. Separate slides (several qptiffs, ROIs) are not overlaid.

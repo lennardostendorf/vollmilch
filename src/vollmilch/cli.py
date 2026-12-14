@@ -286,7 +286,8 @@ def cmd_to_seurat(a):
     cfg = _cfg(a.config, cofactors=True)
     setup_logging(cfg.out, a.verbose)
     print(to_seurat(cfg, out_dir=a.output, gates_path=a.gates, compartment=a.compartment, stat=a.stat,
-                    assay=a.assay, samples=a.samples.split(",") if a.samples else None, rds=not a.no_rds))
+                    assay=a.assay, samples=a.samples.split(",") if a.samples else None, rds=not a.no_rds,
+                    main_only=a.main_only))
 
 
 def cmd_to_spe(a):
@@ -296,7 +297,7 @@ def cmd_to_spe(a):
     cfg = _cfg(a.config, cofactors=True)
     setup_logging(cfg.out, a.verbose)
     print(to_spe(cfg, out_dir=a.output, gates_path=a.gates, compartment=a.compartment, stat=a.stat,
-                 samples=a.samples.split(",") if a.samples else None, rds=not a.no_rds))
+                 samples=a.samples.split(",") if a.samples else None, rds=not a.no_rds, main_only=a.main_only))
 
 
 def cmd_to_spatialdata(a):
@@ -307,7 +308,8 @@ def cmd_to_spatialdata(a):
     setup_logging(cfg.out, a.verbose)
     try:
         out = to_spatialdata(cfg, out_path=a.output, gates_path=a.gates, images=a.images, compartment=a.compartment,
-                             stat=a.stat, samples=a.samples.split(",") if a.samples else None, overwrite=a.overwrite)
+                             stat=a.stat, samples=a.samples.split(",") if a.samples else None, overwrite=a.overwrite,
+                             main_only=a.main_only)
     except (ImportError, FileExistsError) as e:
         sys.exit(str(e))
     print(out)
@@ -410,20 +412,22 @@ def main(argv=None):
 
     s = add("to_seurat", cmd_to_seurat, "Seurat object (<YYMMDD>_seurat.rds, if R with Seurat is installed) or the matrix files to build one")
     s.add_argument("--gates", help="gates JSON: adds population, population_path and gate_<name> to the metadata")
-    s.add_argument("--compartment", help="default: embedding.compartment")
-    s.add_argument("--stat", help="default: embedding.stat (must be in features.stats)")
+    s.add_argument("--compartment", help="main measure's compartment (default: measures.main)")
+    s.add_argument("--stat", help="main measure's stat (default: measures.main; must be extracted)")
     s.add_argument("--assay", default="Protein", help="Seurat assay name")
     s.add_argument("--samples")
     s.add_argument("--no-rds", action="store_true", help="only write the files, do not run R")
+    s.add_argument("--main-only", action="store_true", help="only the main measure, not measures.also")
     s.add_argument("-o", "--output", help="output folder (default: <output>/seurat)")
 
     s = add("to_spe", cmd_to_spe, "Bioconductor SpatialExperiment (<YYMMDD>_spe.rds, if R with SpatialExperiment is installed) "
             "or the matrix files to build one")
     s.add_argument("--gates", help="gates JSON: adds population, population_path and gate_<name> to colData")
-    s.add_argument("--compartment", help="default: embedding.compartment")
-    s.add_argument("--stat", help="default: embedding.stat (must be in features.stats)")
+    s.add_argument("--compartment", help="main measure's compartment (default: measures.main)")
+    s.add_argument("--stat", help="main measure's stat (default: measures.main; must be extracted)")
     s.add_argument("--samples")
     s.add_argument("--no-rds", action="store_true", help="only write the files, do not run R")
+    s.add_argument("--main-only", action="store_true", help="only the main measure, not measures.also")
     s.add_argument("-o", "--output", help="output folder (default: <output>/spe)")
 
     s = add("to_spatialdata", cmd_to_spatialdata, "scverse SpatialData store (.zarr): cell table, masks, region outlines, "
@@ -432,10 +436,11 @@ def main(argv=None):
     s.add_argument("--images", choices=["link", "crops", "full", "none"], default="link",
                    help="link (default): no pixels copied, vollmilch.read_spatialdata() attaches the source images; "
                         "crops: copy each sample's bounding box; full: copy whole images as pyramids; none")
-    s.add_argument("--compartment", help="default: embedding.compartment")
-    s.add_argument("--stat", help="default: embedding.stat (must be in features.stats)")
+    s.add_argument("--compartment", help="main measure's compartment (default: measures.main)")
+    s.add_argument("--stat", help="main measure's stat (default: measures.main; must be extracted)")
     s.add_argument("--samples")
     s.add_argument("--overwrite", action="store_true", help="replace an existing store")
+    s.add_argument("--main-only", action="store_true", help="only the main measure, not measures.also")
     s.add_argument("-o", "--output", help="store path (default: <output>/<YYMMDD>_spatialdata.zarr)")
 
     s = add("run", cmd_run, "segment + extract + embed + report")

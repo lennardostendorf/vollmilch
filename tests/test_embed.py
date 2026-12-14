@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import io
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -19,7 +20,7 @@ pytest.importorskip("scanpy")
 MARKERS = ["CD3", "CD20", "CD68", "PanCK"]
 
 
-def write_cells(out: Path, n_per=300, seed=0, samples=("A", "B")):
+def write_cells(out: Path, n_per=300, seed=0, samples=("A", "B"), nucleus=False):
     """Three well separated populations (CD3+, CD20+, CD68+) in each sample."""
     rng = np.random.default_rng(seed)
     for s in samples:
@@ -32,6 +33,8 @@ def write_cells(out: Path, n_per=300, seed=0, samples=("A", "B")):
                      "x_px": rng.uniform(0, 500), "y_px": rng.uniform(0, 500)}
                 for mm in MARKERS:
                     r[f"{mm}:cell:mean"] = rng.gamma(2, 2) + (400 if mm == m else 0) * rng.uniform(0.7, 1.3)
+                    if nucleus:  # a nucleus mean, missing for every 10th cell (no nucleus)
+                        r[f"{mm}:nucleus:mean"] = np.nan if k % 10 == 0 else r[f"{mm}:cell:mean"] * 0.5
                 r["nucleus:area_um2"] = rng.uniform(20, 60)
                 rows.append(r)
         df = pd.DataFrame(rows)
@@ -42,8 +45,8 @@ def write_cells(out: Path, n_per=300, seed=0, samples=("A", "B")):
         (d / "meta.json").write_text(json.dumps({"complete": True, "image": s}))
 
 
-def make_cfg(tmp_path, embedding=""):
-    write_cells(tmp_path / "out")
+def make_cfg(tmp_path, embedding="", nucleus=False):
+    write_cells(tmp_path / "out", nucleus=nucleus)
     p = tmp_path / "config.yaml"
     p.write_text(f"""project: t
 output: out
@@ -181,7 +184,7 @@ def test_to_spe(tmp_path):
     from vollmilch.pipeline import load_cells
     from vollmilch.spe import spe_available, to_spe
 
-    cfg = make_cfg(tmp_path)
+    cfg = make_cfg(tmp_path, nucleus=True)
     df = load_cells(cfg)
     run_embedding(cfg, df)
     gates = tmp_path / "gates.json"
@@ -190,6 +193,18 @@ def test_to_spe(tmp_path):
          "logx": False, "logy": False, "type": "rect", "x0": 3, "x1": None, "y0": None, "y1": None}]}))
     rds = spe_available()
     out = to_spe(cfg, gates_path=gates, rds=rds)
+    # the nucleus mean as a further measure (cells without a nucleus: 0)
+    mt = pd.read_csv(out / "measures.csv.gz")
+    assert mt["measure"].tolist() == ["cell_mean", "nucleus_mean"] and mt["main"].tolist() == [True, False]
+    with gzip.open(out / "matrix_nucleus_mean.mtx.gz") as fh:
+        nm = io.mmread(fh).toarray()
+    want = np.nan_to_num(df[[f"{m}:nucleus:mean" for m in MARKERS]].to_numpy()).T
+    assert np.allclose(nm, want, rtol=1e-5) and (nm[:, df.index[df["CD3:nucleus:mean"].isna()]] == 0).all()
+    assert (out / "asinh_nucleus_mean.mtx.gz").exists()
+    # main only: no further measures
+    out2 = to_spe(cfg, out_dir=tmp_path / "spe_main", rds=False, main_only=True)
+    assert pd.read_csv(out2 / "measures.csv.gz")["measure"].tolist() == ["cell_mean"]
+    assert not list(out2.glob("matrix_*"))
     mk = pd.read_csv(out / "markers.csv.gz")
     assert mk["marker"].tolist() == MARKERS and (mk["cofactor"] == 5).all() and (mk["stat"] == "mean").all()
     im = pd.read_csv(out / "images.csv.gz")
@@ -205,7 +220,7 @@ cat(ncol(s), nrow(s), "|", assayNames(s), "|", spatialCoordsNames(s), "|", sort(
     assert r.returncode == 0, r.stderr
     parts = [p.split() for p in r.stdout.split("|")]
     assert parts[0] == [str(len(df)), str(len(MARKERS))]
-    assert parts[1] == ["counts", "asinh"] and parts[2] == ["x_um", "y_um"]
+    assert parts[1] == ["counts", "asinh", "nucleus_mean", "nucleus_mean_asinh"] and parts[2] == ["x_um", "y_um"]
     assert parts[3] == ["umap_all_harmony"] and parts[4] == ["A", "B"]
     assert int(parts[5][0]) == 600 and float(parts[6][0]) == 5
     assert abs(float(parts[7][0]) - df["x_um"].iloc[0]) < 1e-3
