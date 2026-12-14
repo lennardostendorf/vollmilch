@@ -84,19 +84,20 @@ def viewer_features(df: pd.DataFrame, cfg, embeddings: dict | None = None):
     rc = cfg["report"]
     cols, desc = {}, []
     markers = marker_names(df)
-    for comp in rc.get("compartments") or ["cell", "nucleus"]:
-        for st in rc.get("stats") or ["mean"]:
-            for m in markers:
-                c = f"{m}:{comp}:{st}"
-                if c not in df.columns:
-                    continue
-                if st == "pos":  # a share of pixels: not transformed
-                    cols[c] = round_sig(df[c].to_numpy(np.float64))
-                    desc.append({"key": c, "label": f"{m}", "group": f"Markers: {comp} pixels > 0 (fraction)", "marker": m})
-                    continue
-                cf = cofactor(cfg, m)
-                cols[c] = round_sig(np.arcsinh(df[c].to_numpy(np.float64) / cf))
-                desc.append({"key": c, "label": f"{m}", "group": f"Markers: {comp} {st} (asinh)", "marker": m, "cofactor": cf})
+    measures = cfg.get("_measures") or [(c, s) for c in rc.get("compartments") or ["cell", "nucleus"]
+                                        for s in rc.get("stats") or ["mean"]]
+    for comp, st in measures:  # main measure first: the viewer's default category
+        for m in markers:
+            c = f"{m}:{comp}:{st}"
+            if c not in df.columns:
+                continue
+            if st == "pos":  # a share of pixels: not transformed
+                cols[c] = round_sig(df[c].to_numpy(np.float64))
+                desc.append({"key": c, "label": f"{m}", "group": f"Markers: {comp} pixels > 0 (fraction)", "marker": m})
+                continue
+            cf = cofactor(cfg, m)
+            cols[c] = round_sig(np.arcsinh(df[c].to_numpy(np.float64) / cf))
+            desc.append({"key": c, "label": f"{m}", "group": f"Markers: {comp} {st} (asinh)", "marker": m, "cofactor": cf})
     for c in df.columns:
         if c.startswith(("nucleus:", "cell:")) and c.count(":") == 1:
             cols[c] = round_sig(df[c].to_numpy(np.float64))
@@ -104,7 +105,7 @@ def viewer_features(df: pd.DataFrame, cfg, embeddings: dict | None = None):
             desc.append({"key": c, "label": c.split(":", 1)[1], "group": grp})
     for c, v in positive_counts(df, cfg).items():
         comp = c.split(":")[0]
-        if comp in (rc.get("compartments") or ["cell", "nucleus"]):
+        if comp in {mc for mc, _ in measures}:
             cols[c] = round_sig(v)
             desc.append({"key": c, "label": f"n positive ({'square' if cfg['segmentation']['mode'] == 'grid' else comp})",
                          "group": "Positive markers"})

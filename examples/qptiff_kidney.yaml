@@ -21,10 +21,12 @@ segmentation:
   tile_px: 2048
   overlap_px: 160
 
+measures:
+  main: cell mean
+  also: [nucleus mean, cytoplasm mean]
+
 features:
   exclude: [Blank]
-  compartments: [nucleus, cell, cytoplasm]
-  stats: [mean]
 
 transform:
   cofactor: 5
