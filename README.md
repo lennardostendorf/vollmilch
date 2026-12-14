@@ -41,11 +41,12 @@ my_project/
 1. the image file or folder (Tab completes paths; the type is detected, the pixel size read from the file or asked for),
 2. the nuclear channel, picked from the channels it just read,
 3. the regions: whole images, a QuPath GeoJSON (files found next to the images are offered) or a label mask,
-4. the segmentation mode (`nuclei`, `expand`, `cells`, or `grid` for squares instead of cells; for `cells` the membrane channels, for `grid` the square size) and where markers are measured (nucleus + cell, cell, nucleus, or also the cytoplasm),
-5. channels to leave out (Blank, Empty, autofluorescence are pre-ticked) and thumbnail channels,
-6. the asinh cofactor: one value for all markers (a value suggested from the image's pixels is offered, with typical values for other data), or per-marker values from `vollmilch cofactors` (see Cofactors),
-7. the experimental design, if there is no `samples.csv` yet: the columns to describe the samples (e.g. `condition, patient, run`); it then writes `samples.csv` next to the config, one row per sample found, for you to fill in,
-8. with a samples table: the Harmony batch columns (`sample`, any of its columns, several, or none).
+4. the segmentation mode (`nuclei`, `expand`, `cells`, or `grid` for squares instead of cells; for `cells` the membrane channels, for `grid` the square size),
+5. the main measure (cell mean by default; or e.g. cell median, nucleus mean) and the measures also taken (e.g. nucleus mean),
+6. channels to leave out (Blank, Empty, autofluorescence are pre-ticked) and thumbnail channels,
+7. the asinh cofactor: one value for all markers (a value suggested from the image's pixels is offered, with typical values for other data), or per-marker values from `vollmilch cofactors` (see Cofactors),
+8. the experimental design, if there is no `samples.csv` yet: the columns to describe the samples (e.g. `condition, patient, run`); it then writes `samples.csv` next to the config, one row per sample found, for you to fill in,
+9. with a samples table: the Harmony batch columns (`sample`, any of its columns, several, or none).
 
 Channel lists are toggled in the terminal: arrow keys move, space ticks, `a` ticks all or none, Enter confirms (on Windows: type the numbers). Everything else keeps the defaults in the file, with comments to change them later; a `samples.csv` next to the config or the images is used automatically and the nuclear stain is left out of the UMAP. At the end it lists the samples it found. `vollmilch init --mute` writes the plain template instead, to edit by hand (also what happens when input is not a terminal). Relative paths in the config count from the config file. `vollmilch inspect` then checks that the images, channels and regions are found, before anything long runs.
 
@@ -132,17 +133,27 @@ segmentation:
 
 ## Features (`samples/<sample>/cells.parquet`)
 
-- `<marker>:<compartment>:<stat>`: raw intensity (stats `mean`, the default, `median`, `max`, `sd`, or any percentile `p1` … `p99`, e.g. `p90`, `p99`) in `nucleus`, `cell`, `cytoplasm`. The median ignores bright specks and signal spilling in from neighbours: set `features.stats: [median]` (embedding and viewer then use it too). In background-subtracted images (most pixels exactly 0, e.g. MELC), though, a cell's median is 0 unless more than half of its pixels are stained, which loses membrane markers and small stained areas: keep `mean` there.
-- `<marker>:<compartment>:pos`: the share of the object's pixels above 0, always extracted (output from older versions gets it with `vollmilch extract --force`). Add `pos` to `report.stats` to plot it per marker.
+- `<marker>:<compartment>:<stat>`: raw intensity (stats `mean`, the default, `median`, `max`, `sd`, or any percentile `p1` … `p99`, e.g. `p90`, `p99`) in `nucleus`, `cell` (the whole cell, nucleus included), `cytoplasm` (cell minus nucleus). Which ones are set in one place, `measures` (see below). The median ignores bright specks and signal spilling in from neighbours. In background-subtracted images (most pixels exactly 0, e.g. MELC), though, a cell's median is 0 unless more than half of its pixels are stained, which loses membrane markers and small stained areas: keep `mean` there.
+- `<marker>:<compartment>:pos`: the share of the object's pixels above 0, always extracted (output from older versions gets it with `vollmilch extract --force`). Add e.g. `cell pos` to `measures.also` to plot it per marker.
 - `nucleus:*`: area, perimeter, circularity, eccentricity, solidity, axes, aspect ratio; DAPI integrated intensity, CV, gradient, local SD, bright-chromatin fraction
 - `cell:*`: the same shape features, plus nucleus/cell area ratio
 - `x_px, y_px` (image pixels) and `x_um, y_um`
 - `spots:<channel>:*` with spot detection (below)
 - `mode: grid`: `grid_row`, `grid_col`, `cell:area_um2`, `cell:region_fraction`, `cell:tissue_fraction` instead of the shape features
 
+**Measures.** `measures` in the config sets which marker values are taken, as `<compartment> <stat>`:
+
+```yaml
+measures:
+  main: cell mean               # embedding, cofactors, first in the viewer, main assay of the exports
+  also: [nucleus mean]          # also extracted, shown in the viewer and exported
+```
+
+`vollmilch init` asks for both. To switch e.g. from mean to median, change `main` and run `vollmilch extract`, `vollmilch cofactors` (the suggestions depend on the measure), `embed` and `report`. Configs without `measures` keep using `features.compartments`/`stats`, `embedding.compartment`/`stat` and `report.compartments`/`stats`; with `measures`, those keys are ignored (with a warning).
+
 Tables are Parquet (`arrow::read_parquet()` in R). The viewer and the embedding use `asinh(value / cofactor)`, with per-marker cofactors in `transform.cofactors`.
 
-**Positive markers.** The viewer (group *Positive markers*) and the exports (`cell_n_positive`, `nucleus_n_positive`) also count how many markers each cell and nucleus is positive for, e.g. to find cells without any positive marker. Counted are the embedding markers (`embedding.markers` minus `embedding.exclude`, so DAPI only if it is in the embedding). With `transform.background_subtracted: true`, a marker counts when at least `features.positive_fraction` (default 0.1) of the compartment's pixels are above 0; otherwise when `asinh(value / cofactor)` (of `embedding.stat`) is at least `features.positive_asinh` (default 1). The count is computed whenever cells are loaded, so changing the thresholds needs no new segmentation.
+**Positive markers.** The viewer (group *Positive markers*) and the exports (`cell_n_positive`, `nucleus_n_positive`) also count how many markers each cell and nucleus is positive for, e.g. to find cells without any positive marker. Counted are the embedding markers (`embedding.markers` minus `embedding.exclude`, so DAPI only if it is in the embedding). With `transform.background_subtracted: true`, a marker counts when at least `features.positive_fraction` (default 0.1) of the compartment's pixels are above 0; otherwise when `asinh(value / cofactor)` (of the main measure's stat) is at least `features.positive_asinh` (default 1). The count is computed whenever cells are loaded, so changing the thresholds needs no new segmentation.
 
 ## Spots
 
@@ -177,7 +188,7 @@ Values well below the cofactor stay near-linear and compressed around 0, values 
 - `--from auto` (default) uses the cells once every sample is extracted, otherwise pixels.
 - `--subtracted p1-cells|p1-pixels`: the rule when `transform.background_subtracted` is `true` (default `p1-cells`).
 - `--from pixels` samples up to `--max-pixels` pixels per sample in random windows inside the regions, so it works before segmentation. Pixels are noisier than cell means, so these suggestions err on the high side.
-- `--from cells` uses the segmented cells' intensities (`embedding.compartment`/`stat`), the values that are actually transformed.
+- `--from cells` uses the segmented cells' intensities (the main measure), the values that are actually transformed.
 - `suggested.csv` (a valid cofactor file, plus the method per marker) and `per_sample.csv` (suggestion, method, background and SD, both 1st percentiles, share of zeros per sample and marker) are written alongside.
 
 New cofactors need `vollmilch embed` and `vollmilch report`, not a new segmentation. Choose them before gating: gates are drawn in asinh units and do not follow a changed cofactor. `vollmilch inspect` warns about cofactor markers that are not channel names.
@@ -198,7 +209,7 @@ Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …), an
 
 ## Viewer
 
-- **Plot** any two features (markers, morphology, UMAPs, position), with optional log axes. Colour by sample, metadata, Leiden, population or any feature. Dot size follows the number of plotted cells (*auto*) or is set by hand, 0.5–16 px. *Spatial* shows x/y in µm in QuPath orientation.
+- **Plot** any two features (markers, morphology, UMAPs, position), with optional log axes. Each axis and the colour have two menus: the category (*Cell mean*, *Nucleus mean*, …, *Cell shape*, *Embedding*, …; the main measure first) and the feature in it. Switching the category keeps the marker, e.g. from CD3 cell mean to CD3 nucleus mean. Colour by sample, metadata, Leiden, population or any feature. Dot size follows the number of plotted cells (*auto*) or is set by hand, 0.5–16 px. *Spatial* shows x/y in µm in QuPath orientation.
 - **Split by** a sample, a samples-table column, a Leiden clustering, the image or the population: one plot per group, two side by side and the rest below (the plot area scrolls; up to 24 groups). Marker and UMAP axes share one range across the plots; in *Spatial* each plot is zoomed to its own cells. Gates drawn in any of the plots apply to all cells, and each plot labels the gate with its own count.
 - **Gates**: rectangle (edges dragged onto the plot border are open-ended) or polygon. A new gate is a child of the population being shown. Click a population to show it and gate further inside it (hierarchy, breadcrumb navigation). Gates on UMAP axes only include cells that are part of that embedding.
 - **Cell panel**: hovering over a dot shows that cell's thumbnail, population, the plotted values and the thumbnail-channel intensities in the right panel. Clicking a cell shows its position and *Copy QuPath snippet*: a script that, run in QuPath's script editor with that image open, centres the viewer on the cell (and selects it once the export is imported). *Snap to cells with thumbnails* (on by default) picks the nearest cell that has a stored thumbnail. Hovering a gallery tile does the same.
@@ -246,7 +257,7 @@ vollmilch to_seurat config.yaml --gates gates.json   # -> vollmilch_out/seurat/<
 ```
 
 writes a [Seurat](https://satijalab.org/seurat/) object if R with Seurat (v5) is installed, otherwise the files to build one (`Rscript make_seurat.R` in that folder, or `Read10X()` by hand):
-- assay `Protein` (`--assay`): `counts` = raw per-cell intensities, `data` = `asinh(intensity / cofactor)` with vollmilch's cofactors. Values: `embedding.compartment` and `embedding.stat`, or `--compartment` / `--stat`.
+- assay `Protein` (`--assay`): `counts` = raw per-cell intensities, `data` = `asinh(intensity / cofactor)` with vollmilch's cofactors. Values: the main measure (`measures.main`), or `--compartment` / `--stat`.
 - metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_harmony_<res>_<embedding>`, or `leiden_<res>_<embedding>` without Harmony), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
 - reductions: every UMAP (`umap_all_harmony`, or `umap_all` without Harmony, …; cells outside a subsampled embedding are `NA`) and `spatial` (x and −y in µm, so `DimPlot(obj, reduction = "spatial")` shows the tissue as in the image).
 

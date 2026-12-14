@@ -6,7 +6,7 @@ The questions (everything not asked keeps the commented default in config.yaml):
   2. nuclear channel             -> segmentation.nuclear_channel (also left out of the embedding)
   3. regions                     -> regions.type / regions.path (GeoJSON files found are offered)
   4. segmentation mode           -> segmentation.mode (+ cyto_channels for mode cells, grid_px for mode grid)
-     marker compartments         -> features.compartments, report.compartments (not in modes nuclei, grid)
+     main measure, also measure  -> measures.main, measures.also (e.g. cell mean + nucleus mean)
   5. channels to leave out       -> features.exclude (Blank/Empty/autofluorescence pre-ticked)
   6. thumbnail channels          -> thumbnails.channels
   7. asinh cofactor              -> transform.cofactor (one value, suggested from the pixels) or
@@ -559,15 +559,24 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
             ui.say("  mode cells needs at least one channel")
         ans["cyto_channels"] = [others[i] for i in sel]
 
-    # 4b. where markers are measured (nuclei mode: the nucleus is the cell)
-    if ans["mode"] not in ("nuclei", "grid"):
-        copts = [["nucleus", "cell"], ["cell"], ["nucleus"], ["nucleus", "cell", "cytoplasm"]]
-        cdesc = ["nuclear markers per nucleus, surface/cytoplasmic markers per cell",
-                 "whole cell only (e.g. MELC): smaller tables",
-                 "nucleus only, e.g. for nuclear markers",
-                 "also the cytoplasm (cell minus nucleus)"]
-        ci = ui.choice("Measure markers in", [" + ".join(c) for c in copts], 0, cdesc)
-        ans["compartments"] = copts[ci]
+    # 4b. which marker values: one main measure (embedding, cofactors, default everywhere) and
+    # others also measured (viewer, exports). Nuclei mode: the nucleus is the cell; grid: the square
+    comps = {"nuclei": ["nucleus"], "grid": ["cell"]}.get(ans["mode"], ["cell", "nucleus", "cytoplasm"])
+    opts = [f"{c} {s}" for c in comps for s in ("mean", "median")]
+    where = {"cell": "the whole cell, nucleus included" if ans["mode"] != "grid" else "the square",
+             "nucleus": "the nucleus", "cytoplasm": "the cell minus the nucleus"}
+    how = {"mean": "mean intensity", "median": "median intensity: ignores bright specks and spill-over, but is 0 "
+           "in background-subtracted images unless most of the pixels are stained"}
+    mi = ui.choice("Main measure (embedding, cofactors, first in the viewer and the exports)", opts, 0,
+                   [f"{how[o.split()[1]]} of {where[o.split()[0]]}" for o in opts])
+    ans["measure_main"] = opts[mi]
+    others = [f"{c} {s}" for c in comps for s in ("mean", "median", "max", "p90")]
+    others = [o for o in others if o != ans["measure_main"]]
+    mc, ms = ans["measure_main"].split()
+    pair = {"cell": "nucleus", "nucleus": "cell", "cytoplasm": "nucleus"}[mc]  # pre-ticked: the same stat there
+    pre = [others.index(f"{pair} {ms}")] if f"{pair} {ms}" in others else []
+    sel = ui.toggle("Also measure (shown in the viewer and exported)", others, pre, hint="none: only the main measure")
+    ans["measure_also"] = [others[i] for i in sel]
 
     # 5. channels to leave out
     sel = ui.toggle("Channels to leave out of the analysis", chans, [i for i, c in enumerate(chans) if SKIP_RX.search(c)],
@@ -593,6 +602,9 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
          "CODEX/PhenoCycler, Vectra/qptiff)",
          "the background was set to exactly 0 before vollmilch (e.g. the standard MELC preprocessing); "
          "cofactors then come from the faintest positive values"]) == 1
+    if ans["background_subtracted"] and "median" in ans["measure_main"]:
+        ui.say(f"  note: {ans['measure_main']} is 0 in background-subtracted images unless over half of a cell's "
+               "pixels are stained; mean is usually the better main measure there (measures.main in the config)")
     markers = [c for c in use if c != ans["nuclear_channel"]] or use
     sug = suggest_cofactor(k, path, ans.get("pixel_size_um"), markers, subtracted=ans["background_subtracted"])
     ci = ui.choice("asinh cofactor", ["one value", "per marker"], 0,
@@ -673,9 +685,8 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     if ans.get("cyto_channels"):
         txt = set_value(txt, "segmentation.cyto_channels", ans["cyto_channels"])
     txt = set_value(txt, "features.exclude", ans["exclude"])
-    if "compartments" in ans:
-        txt = set_value(txt, "features.compartments", ans["compartments"])
-        txt = set_value(txt, "report.compartments", [c for c in ("cell", "nucleus", "cytoplasm") if c in ans["compartments"]])
+    txt = set_value(txt, "measures.main", ans["measure_main"])
+    txt = set_value(txt, "measures.also", ans["measure_also"])
     txt = set_value(txt, "transform.background_subtracted", ans["background_subtracted"])
     if "cofactor" in ans:
         txt = set_value(txt, "transform.cofactor", ans["cofactor"], "# all markers; `vollmilch cofactors` suggests per-marker values")
@@ -693,10 +704,11 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     s, sg = cfg["source"], cfg["segmentation"]
     got = {"type": s["type"], "nuclear_channel": sg["nuclear_channel"], "mode": sg["mode"],
            "exclude": cfg["features"]["exclude"], "thumbnails": cfg["thumbnails"]["channels"],
-           "regions": cfg["regions"]["type"], "compartments": cfg["features"]["compartments"], "grid_px": sg["grid_px"],
+           "regions": cfg["regions"]["type"], "grid_px": sg["grid_px"],
            "cofactor": cfg["transform"]["cofactor"], "background_subtracted": cfg["transform"]["background_subtracted"],
            "batch_key": cfg["embedding"]["batch_key"] or "none",
-           "cofactors_file": Path(cfg["transform"].get("_cofactors_file") or "").name}
+           "cofactors_file": Path(cfg["transform"].get("_cofactors_file") or "").name,
+           "measure_main": f"{cfg['embedding']['compartment']} {cfg['embedding']['stat']}"}
     bad = {kk: v for kk, v in got.items() if kk in ans and v != ans[kk]}
     if bad:
         raise RuntimeError(f"init wizard wrote {bad} instead of {[ans[kk] for kk in bad]}; please report this")

@@ -25,7 +25,78 @@ def _defaults() -> dict:
     d["source"] = {"type": None, "path": None, "pixel_size_um": None,
                    "channel_name_regex": None, "channel_names": None}
     d["samples_table"] = None
+    # set from `measures` (a config written by vollmilch init or from the template); hand-written
+    # configs without `measures` may still set them one by one, as before
+    d["features"].update({"compartments": ["nucleus", "cell"], "stats": ["mean"]})
+    d["embedding"].update({"compartment": "cell", "stat": "mean"})
+    d["report"].update({"compartments": ["cell", "nucleus"], "stats": ["mean"]})
     return d
+
+
+COMPARTMENTS = ("nucleus", "cell", "cytoplasm")
+LEGACY_MEASURE_KEYS = (("features", "compartments"), ("features", "stats"), ("embedding", "compartment"),
+                       ("embedding", "stat"), ("report", "compartments"), ("report", "stats"))
+
+
+def is_stat(s) -> bool:
+    return s in ("median", "mean", "max", "sd", "pos") or bool(re.fullmatch(r"p[1-9][0-9]?", str(s)))
+
+
+def parse_measure(m) -> tuple[str, str]:
+    """'cell mean' (also 'cell:mean', 'cell_mean') -> ('cell', 'mean')."""
+    parts = re.split(r"[\s:_]+", str(m).strip().lower()) if m is not None else []
+    if len(parts) != 2 or parts[0] not in COMPARTMENTS or not is_stat(parts[1]):
+        raise ValueError(f"measures: {m!r} is not '<compartment> <stat>', e.g. 'cell mean' or 'nucleus median' "
+                         f"(compartments {', '.join(COMPARTMENTS)}; stats mean, median, max, sd, pos, p1 ... p99)")
+    return parts[0], parts[1]
+
+
+def measure_label(m) -> str:
+    return f"{m[0]} {m[1]}"
+
+
+def _apply_measures(cfg, user: dict) -> None:
+    """`measures: {main, also}` sets features.compartments/stats, embedding.compartment/stat and
+    report.compartments/stats in one place."""
+    ms = user.get("measures")
+    if not ms:
+        return
+    if not isinstance(ms, dict):
+        raise ValueError("measures must be a mapping: {main: cell mean, also: [nucleus mean]}")
+    main = parse_measure(ms.get("main") or "cell mean")
+    if main[1] == "pos":
+        raise ValueError("measures.main cannot be pos (a share of pixels, not an intensity)")
+    also = ms.get("also") or []
+    also = [also] if isinstance(also, str) else list(also)
+    allm = list(dict.fromkeys([main, *map(parse_measure, also)]))
+    given = [f"{s}.{k}" for s, k in LEGACY_MEASURE_KEYS if k in (user.get(s) or {})]
+    if given:
+        log.warning("measures sets the markers' compartments and stats; ignoring %s", ", ".join(given))
+    comps = list(dict.fromkeys(c for c, _ in allm))
+    stats = list(dict.fromkeys(s for _, s in allm))
+    cfg["features"]["compartments"] = [c for c in COMPARTMENTS if c in comps]
+    cfg["features"]["stats"] = stats
+    cfg["embedding"]["compartment"], cfg["embedding"]["stat"] = main
+    cfg["report"]["compartments"] = comps
+    cfg["report"]["stats"] = stats
+    cfg["_measures"] = allm
+
+
+def _resolve_measures(cfg) -> None:
+    """cfg['_measures']: the (compartment, stat) pairs shown in the viewer and exported, main first.
+    Without `measures`: embedding.compartment/stat, then report.compartments x report.stats. Nuclei
+    mode has no separate cell (cell = nucleus), grid mode no nucleus (cell = the square)."""
+    ec = cfg["embedding"]
+    ms = cfg.get("_measures") or [(ec["compartment"], ec["stat"]),
+                                  *[(c, s) for c in cfg["report"]["compartments"] for s in cfg["report"]["stats"]]]
+    mode = cfg["segmentation"]["mode"]
+    if mode == "nuclei":
+        ms = [("nucleus", s) for _, s in ms]
+    elif mode == "grid":
+        ms = [("cell", s) for _, s in ms]
+    fs = set(cfg["features"]["stats"]) | {"pos"}  # pos is always extracted
+    fc = set(cfg["features"]["compartments"]) | ({"nucleus"} if mode == "nuclei" else set())
+    cfg["_measures"] = [m for m in dict.fromkeys(ms) if m[1] in fs and m[0] in fc]
 
 
 def _merge(base: dict, over: dict, path: str = "") -> dict:
@@ -189,6 +260,7 @@ def load_config(path: str | Path) -> Config:
     elif tr.get("cofactors") is not None and not isinstance(tr["cofactors"], dict):
         raise ValueError("transform.cofactors must be a mapping {marker: cofactor} or a CSV file")
 
+    _apply_measures(cfg, user)
     seg = cfg["segmentation"]
     if seg["mode"] not in ("nuclei", "expand", "cells", "grid"):
         raise ValueError("segmentation.mode must be nuclei, expand, cells or grid")
@@ -199,10 +271,10 @@ def load_config(path: str | Path) -> Config:
     if seg["mode"] == "cells" and seg["backend"] != "cellpose":
         raise ValueError("segmentation.mode=cells needs backend=cellpose")
     for c in cfg["features"]["compartments"]:
-        if c not in ("nucleus", "cell", "cytoplasm"):
+        if c not in COMPARTMENTS:
             raise ValueError(f"unknown compartment {c}")
     for s in cfg["features"]["stats"]:
-        if s not in ("median", "mean", "max", "sd", "pos") and not re.fullmatch(r"p[1-9][0-9]?", str(s)):
+        if not is_stat(s):
             raise ValueError(f"unknown stat {s} (mean, median, max, sd, pos or a percentile p1 ... p99, e.g. p90)")
     for k, lo, hi in (("positive_fraction", 0, 1), ("positive_asinh", 0, float("inf"))):
         v = cfg["features"].get(k)
@@ -226,6 +298,7 @@ def load_config(path: str | Path) -> Config:
         log.warning("report.stats %s: only statistics in features.stats %s can be shown; using %s",
                     cfg["report"]["stats"], fs, rep)
     cfg["report"]["stats"] = rep
+    _resolve_measures(cfg)
     sp = cfg["spots"]
     if sp.get("channels") is None:
         sp["channels"] = []
