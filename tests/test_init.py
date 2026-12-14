@@ -123,7 +123,7 @@ def project(tmp_path_factory):
 def test_wizard_qptiff(project):
     out = project / "config.yaml"
     ui = ScriptedPrompter({"Segmentation": "cells", "Membrane": ["PanCK", "NaKATP"], "leave out": ["Ki67"],
-                           "Measure markers in": "nucleus + cell + cytoplasm",
+                           "Main measure": "cell mean", "Also measure": ["nucleus mean", "cytoplasm mean"],
                            "asinh cofactor": "per marker", "Harmony batch": ["batch"]})
     ans = run_wizard(out, ui, cwd=project)
     # defaults offered: the only image in data/, DAPI, the GeoJSON found next to it
@@ -231,7 +231,7 @@ def test_wizard_png_asks_pixel_size(tmp_path):
     # what --melc used to preset, answered in the wizard: MELC pixel size, markers over the whole cell
     out2 = tmp_path / "melc.yaml"
     ui = ScriptedPrompter({"Image file": "data", "Pixel size": "0.325", "Regions": "whole images",
-                           "Measure markers in": "cell", "Background-subtracted": "yes"})
+                           "Also measure": [], "Background-subtracted": "yes"})
     run_wizard(out2, ui, cwd=tmp_path)
     cfg = load_config(out2)
     assert cfg["transform"]["background_subtracted"] is True
@@ -251,3 +251,55 @@ def test_wizard_retries_bad_path(tmp_path, project):
     run_wizard(tmp_path / "c.yaml", ui, cwd=tmp_path)
     assert any("does not exist" in m for m in ui.log)
     assert load_config(tmp_path / "c.yaml")["source"]["type"] == "qptiff"
+
+
+def test_wizard_main_measure(tmp_path, project):
+    """One main measure (embedding, cofactors, viewer default) and others also measured; the config
+    gets `measures`, which sets features/embedding/report in one place."""
+    out = tmp_path / "config.yaml"
+    ui = ScriptedPrompter({"Image file": str(project / "data" / "slide.qptiff"), "Main measure": "cell median",
+                           "asinh cofactor": "one value"})
+    ans = run_wizard(out, ui, cwd=project)
+    assert ans["measure_main"] == "cell median" and ans["measure_also"] == ["nucleus median"]  # pre-ticked
+    raw = yaml.safe_load(out.read_text())
+    assert raw["measures"] == {"main": "cell median", "also": ["nucleus median"]}
+    assert "stats" not in raw["features"] and "stat" not in raw["embedding"]  # one place only
+    cfg = load_config(out)
+    assert cfg["features"]["stats"] == ["median"] and cfg["features"]["compartments"] == ["nucleus", "cell"]
+    assert (cfg["embedding"]["compartment"], cfg["embedding"]["stat"]) == ("cell", "median")
+    assert cfg["report"]["stats"] == ["median"] and cfg["_measures"] == [("cell", "median"), ("nucleus", "median")]
+    # median in background-subtracted images: a note
+    ui = ScriptedPrompter({"Image file": str(project / "data" / "slide.qptiff"), "Main measure": "nucleus median",
+                           "Also measure": ["cell mean", "nucleus p90"], "Background-subtracted": "yes",
+                           "asinh cofactor": "one value"})
+    run_wizard(out, ui, cwd=project)
+    assert any("nucleus median is 0 in background-subtracted" in m for m in ui.log)
+    cfg = load_config(out)
+    assert cfg["_measures"] == [("nucleus", "median"), ("cell", "mean"), ("nucleus", "p90")]
+    assert cfg["features"]["stats"] == ["median", "mean", "p90"]
+
+
+def test_measures_config(tmp_path, caplog):
+    from vollmilch.config import parse_measure
+
+    assert parse_measure("Cell:Median") == ("cell", "median") and parse_measure("cytoplasm p90") == ("cytoplasm", "p90")
+    for bad in ("cell", "membrane mean", "cell average"):
+        with pytest.raises(ValueError):
+            parse_measure(bad)
+    p = tmp_path / "c.yaml"
+    base = "source: {type: qptiff, path: x.qptiff}\n"
+    p.write_text(base + "measures: {main: nucleus mean, also: cytoplasm median}\nfeatures: {stats: [max]}\n")
+    cfg = load_config(p)
+    assert "ignoring features.stats" in caplog.text
+    assert cfg["features"]["compartments"] == ["nucleus", "cytoplasm"] and cfg["features"]["stats"] == ["mean", "median"]
+    assert cfg["_measures"] == [("nucleus", "mean"), ("cytoplasm", "median")]
+    p.write_text(base + "measures: {main: cell pos}\n")
+    with pytest.raises(ValueError, match="pos"):
+        load_config(p)
+    # without measures: the old keys, one by one
+    p.write_text(base + "features: {stats: [mean, median]}\nembedding: {stat: median}\nreport: {stats: [median, mean]}\n")
+    cfg = load_config(p)
+    assert cfg["_measures"][0] == ("cell", "median") and ("nucleus", "mean") in cfg["_measures"]
+    # nuclei mode: the nucleus is the cell
+    p.write_text(base + "segmentation: {mode: nuclei}\nmeasures: {main: cell mean, also: [cell median]}\n")
+    assert load_config(p)["_measures"] == [("nucleus", "mean"), ("nucleus", "median")]

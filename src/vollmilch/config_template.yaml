@@ -69,14 +69,20 @@ segmentation:
                                 # the channel's Otsu threshold, or > 0 if background_subtracted)
   grid_tissue_smooth_um: 5.0    # "nearby": Gaussian smoothing of the stained pixels
 
+# ---------------------------------------------------------------- measures
+# Marker values per cell, as "<compartment> <stat>". Compartments: cell (the whole cell, nucleus
+# included), nucleus, cytoplasm (cell minus nucleus). Stats: mean, median, max, sd, p1...p99 (e.g. p90),
+# pos (share of pixels > 0, always extracted). median ignores bright specks and spill-over, but is 0 in
+# background-subtracted images (e.g. MELC) unless over half of a cell's pixels are stained: keep mean there.
+# After a change: vollmilch extract (and vollmilch cofactors for a new main measure), embed, report.
+measures:
+  main: cell mean               # embedding, cofactors, first in the viewer, main assay of the exports
+  also: [nucleus mean]          # also extracted, shown in the viewer and exported
+
 # ---------------------------------------------------------------- features
 features:
   channels: all                 # all | [list of markers]
   exclude: []                   # e.g. [Blank, Empty, Autofluorescence]
-  compartments: [nucleus, cell] # any of nucleus, cell, cytoplasm (cytoplasm = cell minus nucleus)
-  stats: [mean]                 # any of mean, median, max, sd, p1...p99 (e.g. p90). median ignores bright specks and spill-over,
-                                # but is 0 in background-subtracted images (e.g. MELC) unless over half of a
-                                # cell's pixels are stained: keep mean there. pos (share of pixels > 0) is always extracted
   positive_fraction: 0.1        # "n positive" per cell and nucleus counts the embedding markers present: with
                                 # transform.background_subtracted, at least this share of the pixels > 0 ...
   positive_asinh: 1.0           # ... otherwise asinh(value / cofactor) >= this (value: embedding.stat)
@@ -112,8 +118,6 @@ transform:
 embedding:
   markers: all                  # all | [list]  (uses the feature channels minus exclude)
   exclude: []                   # e.g. [DAPI]
-  compartment: cell
-  stat: mean                    # one of features.stats (if not, the first of them is used)
   include_morphology: false     # add nuclear/cell shape features
   batch_key: sample             # Harmony batch column (sample or a samples_table column), or a list of them,
                                 # e.g. [patient, run]; null = no Harmony
@@ -137,8 +141,6 @@ report:
   max_cells_total: 600000
   max_thumbnails_total: 40000   # report size is dominated by thumbnails (~0.5-1 kB per cell and channel)
   thumbnail_jpeg_quality: 90    # 100 = lossless PNG
-  compartments: [cell, nucleus] # marker compartments offered in the viewer
-  stats: [mean]
 
 # ---------------------------------------------------------------- pixel clusters
 # vollmilch pixels: clusters pixels instead of cells (no segmentation), after spatiomic:
