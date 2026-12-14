@@ -160,7 +160,7 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
   <p><b>Split by.</b> <i>split by</i> (Plot) draws one plot per sample, condition, Leiden cluster, population, …: two side by side, the rest below (scroll the plot area; at most 24). Marker and UMAP axes share one range so the plots compare directly; in <i>Spatial</i> each plot fits its own cells. A gate drawn in any of the plots is an ordinary gate on all cells; its label shows the count in each plot. A box selects the cells of that plot only.</p>
   <p><b>Cluster gates.</b> <i>Clusters → gates</i> (Populations) adds one gate per Leiden cluster (or other group) inside the population shown; gate inside them as in any population. Rename a population to the name of another one with the same parent to merge them: clusters become one gate with both clusters, drawn gates (also on different axes) one population that holds the cells of either. Running <span class="kbd">vollmilch embed</span> again renumbers clusters; <span class="kbd">vollmilch export</span> warns when gates were made on older clusters.</p>
   <p><b>Cells.</b> In <i>Select</i> mode click a point to inspect it or drag a box to show the cells in it (only cells with stored thumbnails can be shown). Click a tile to highlight that cell in the plot.</p>
-  <p><b>Thumbnails.</b> Switch channels on/off, choose colours and set the black (left) and white (right) points. Outlines show the nucleus and the cell of the centred object.</p>
+  <p><b>Thumbnails.</b> Only the nuclear channel is shown at first. Switch channels on/off, choose colours and set the black (left) and white (right) points. Outlines show the nucleus and the cell of the centred object.</p>
   <p><b>Saving.</b> Gates are stored in this browser automatically. <i>Save gates</i> downloads a JSON that you can share, load into another copy of this report, or apply to <i>all</i> cells and send to QuPath:</p>
   <p><span class="kbd">vollmilch export config.yaml gates.json</span></p>
   <p><b>Keys:</b> <span class="kbd">Esc</span> cancel polygon · <span class="kbd">Enter</span> close polygon</p>
@@ -711,7 +711,9 @@ function renderGallery() {
 function buildChannelUI() {
   if (!M.thumbs) { $("thumbSec").innerHTML = '<h2>Thumbnails</h2><div class="small">No thumbnails in this report (set thumbnails.channels in the config).</div>'; return; }
   if (M.thumbs.spots) $("spotWrap").style.display = "";
-  chanState = M.thumbs.channels.map((c, k) => ({name: c, on: true, color: M.thumbs.colors[k] || "#ffffff", rgb: hex2rgb(M.thumbs.colors[k] || "#ffffff"), min: 0, max: 1}));
+  // only the nuclear channel is on at first (the first channel if it is not stored); the others are a tick away
+  const first = M.thumbs.channels.includes(M.nuclear_channel) ? M.nuclear_channel : M.thumbs.channels[0];
+  chanState = M.thumbs.channels.map((c, k) => ({name: c, on: c === first, color: M.thumbs.colors[k] || "#ffffff", rgb: hex2rgb(M.thumbs.colors[k] || "#ffffff"), min: 0, max: 1}));
   const box = $("chans"); box.innerHTML = "";
   chanState.forEach((c, k) => {
     const el = document.createElement("div"); el.className = "chrow";
@@ -920,7 +922,8 @@ function setupUI() {
   $("ptAlpha").oninput = () => { S.alpha = +$("ptAlpha").value; $("ptAlphaV").textContent = S.alpha; render(); };
   const modes = {mSelect: "select", mRect: "rect", mPoly: "poly"};
   for (const [id, m] of Object.entries(modes)) $(id).onclick = () => { S.mode = m; draft = null; for (const k in modes) $(k).classList.toggle("on", k === id); drawOverlay(); };
-  $("bSave").onclick = () => download(JSON.stringify(gatesJSON(), null, 1), `${M.title}_gates.json`, "application/json");
+  $("bSave").onclick = () => { const d = new Date(), yymmdd = [d.getFullYear() % 100, d.getMonth() + 1, d.getDate()].map(v => String(v).padStart(2, "0")).join("");
+    download(JSON.stringify(gatesJSON(), null, 1), `${yymmdd}_${M.title}_gates.json`, "application/json"); };
   $("bLoad").onclick = () => $("fLoad").click();
   $("fLoad").onchange = async () => { const f = $("fLoad").files[0]; if (!f) return; try { if (loadGates(JSON.parse(await f.text()))) { S.parent = null; renderCrumbs(); changedGates(); } } catch (e) { alert("Could not read gates: " + e.message); } $("fLoad").value = ""; };
   $("bClasses").onclick = () => { const rows = [["cell_id", "sample", "object_id", "population", "path"]];

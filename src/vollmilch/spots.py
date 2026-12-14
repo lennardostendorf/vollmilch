@@ -1,4 +1,4 @@
-"""Spot detection (e.g. RNA FISH such as XIST, or punctate stains) and per-cell spot features.
+"""Spot detection (e.g. RNA FISH or punctate stains) and per-cell spot features.
 
 For every channel in `spots.channels` and every sample:
 
@@ -21,8 +21,7 @@ Every spot is written to samples/<sample>/spots.parquet; per sample and channel 
 (threshold, spot density outside objects, the chance that a random object of that size catches
 at least one such spot) goes to meta.json and <output>/spots/summary.csv.
 
-The image is processed in windows of `tile_px` (no full-size float copies). Based on the
-spot detection of the XIST nuclei scripts that vollmilch grew out of."""
+The image is processed in windows of `tile_px` (no full-size float copies)."""
 from __future__ import annotations
 
 import logging

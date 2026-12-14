@@ -198,7 +198,7 @@ def test_to_spe(tmp_path):
     if not rds:
         pytest.skip("R with SpatialExperiment not installed")
     r = subprocess.run(["Rscript", "-e", f'''suppressMessages(library(SpatialExperiment))
-s <- readRDS("{out / "spe.rds"}")
+s <- readRDS("{next(out.glob("*_spe.rds"))}")
 cat(ncol(s), nrow(s), "|", assayNames(s), "|", spatialCoordsNames(s), "|", sort(reducedDimNames(s)), "|",
     sort(unique(s$sample_id)), "|", sum(colLabels(s) == "T cells"), "|", rowData(s)$cofactor[1], "|",
     spatialCoords(s)[1, 1], "\\n")'''], capture_output=True, text=True)
@@ -271,6 +271,6 @@ def test_design_columns_in_exports(tmp_path):
     meta = pd.read_csv(out / "metadata.csv.gz", index_col=0)
     assert (meta["condition"] == np.where(meta["sample"] == "A", "WT", "KO")).all()
     if spe_available():
-        r = subprocess.run(["Rscript", "-e", f'suppressMessages(library(SpatialExperiment)); s <- readRDS("{out / "spe.rds"}"); '
+        r = subprocess.run(["Rscript", "-e", f'suppressMessages(library(SpatialExperiment)); s <- readRDS("{next(out.glob("*_spe.rds"))}"); '
                             'cat(table(s$condition, s$sample_id))'], capture_output=True, text=True)
         assert r.stdout.split() == ["0", "900", "900", "0"], r.stdout + r.stderr  # KO/WT x A/B
