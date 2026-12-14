@@ -8,11 +8,10 @@ The questions (everything not asked keeps the commented default in config.yaml):
   4. segmentation mode           -> segmentation.mode (+ cyto_channels for mode cells, grid_px for mode grid)
      marker compartments         -> features.compartments, report.compartments (not in modes nuclei, grid)
   5. channels to leave out       -> features.exclude (Blank/Empty/autofluorescence pre-ticked)
-  6. spot channels               -> spots.channels
-  7. thumbnail channels          -> thumbnails.channels
-  8. asinh cofactor              -> transform.cofactor (one value, suggested from the pixels) or
+  6. thumbnail channels          -> thumbnails.channels
+  7. asinh cofactor              -> transform.cofactor (one value, suggested from the pixels) or
                                     transform.cofactors: cofactors.csv (from `vollmilch cofactors`)
-  9. experimental design         -> samples_table: samples.csv next to the config, one row per sample,
+  8. experimental design         -> samples_table: samples.csv next to the config, one row per sample,
                                     with the columns named (condition, patient, ...); only if no
                                     samples.csv exists next to the config or the images (then it is used)
      Harmony batch columns       -> embedding.batch_key (one column or a list; only with a samples table)
@@ -33,7 +32,6 @@ import yaml
 
 NUCLEAR_RX = re.compile(r"^(dapi|hoechst|dna\d*|nuclei|nucleus|draq5|sytox|ir191|ir193|h3)\b", re.I)
 SKIP_RX = re.compile(r"blank|empty|autofluo|^af\d*$|^bg\b|background|^none$|^ch\d+$|unused", re.I)
-SPOT_RX = re.compile(r"xist|fish|rnascope|smfish|probe|mrna|\brna\b", re.I)
 MEMBRANE_RX = re.compile(r"na.?k|atpase|pan.?ck|e.?cad|cd45\b|cd44|hla|wga|b.?catenin|beta.?catenin|vimentin|cd298", re.I)
 IMAGE_EXT = (".qptiff", ".ome.tif", ".ome.tiff", ".tif", ".tiff")
 
@@ -540,7 +538,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
 
     # 4. segmentation
     modes = ["nuclei", "expand", "cells", "grid"]
-    mdesc = ["nuclei only (cell = nucleus): nuclear markers, FISH spots",
+    mdesc = ["nuclei only (cell = nucleus): nuclear markers",
              "nuclei + a 3 µm ring, like QuPath's cell expansion",
              "nuclei and whole cells from membrane markers (Cellpose-SAM)",
              "no cells: squares of n pixels, clustered into tissue niches (like CORAL); no Cellpose needed"]
@@ -566,7 +564,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
         copts = [["nucleus", "cell"], ["cell"], ["nucleus"], ["nucleus", "cell", "cytoplasm"]]
         cdesc = ["nuclear markers per nucleus, surface/cytoplasmic markers per cell",
                  "whole cell only (e.g. MELC): smaller tables",
-                 "nucleus only, e.g. for nuclear markers and FISH",
+                 "nucleus only, e.g. for nuclear markers",
                  "also the cytoplasm (cell minus nucleus)"]
         ci = ui.choice("Measure markers in", [" + ".join(c) for c in copts], 0, cdesc)
         ans["compartments"] = copts[ci]
@@ -580,19 +578,14 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
         ui.say(f"  {ans['nuclear_channel']} is the nuclear channel: kept")
     use = [c for c in chans if c not in ans["exclude"]]
 
-    # 6. spots
-    sel = ui.toggle("Spot channels (RNA FISH such as XIST, punctate stains)", use,
-                    [i for i, c in enumerate(use) if SPOT_RX.search(c)], hint="none: no spot detection")
-    ans["spots"] = [use[i] for i in sel]
-
-    # 7. thumbnails
-    pre = [use.index(ans["nuclear_channel"])] + [use.index(c) for c in ans["spots"] if c in use]
+    # 6. thumbnails (spot detection is not asked: rarely needed, set spots.channels by hand)
+    pre = [use.index(ans["nuclear_channel"])]
     pre += [use.index(c) for c in ans.get("cyto_channels", []) if c in use][: max(0, 4 - len(pre))]
     sel = ui.toggle("Thumbnail channels (cell gallery in the report)", use, sorted(set(pre)),
                     hint="each adds ~0.5-1 kB per cell to the report")
     ans["thumbnails"] = [use[i] for i in sel]
 
-    # 8. background subtraction (decides the cofactor rule), then cofactors: one value (suggested
+    # 7. background subtraction (decides the cofactor rule), then cofactors: one value (suggested
     # from the pixels) or per marker via `vollmilch cofactors`
     ans["background_subtracted"] = ui.choice(
         "Background-subtracted images", ["no", "yes"], 0,
@@ -622,7 +615,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     else:
         ans["cofactors_file"] = "cofactors.csv"
 
-    # 9. samples table: used when found, else optionally written (experimental design); Harmony batch columns
+    # 8. samples table: used when found, else optionally written (experimental design); Harmony batch columns
     st = next((f for f in [base / "samples.csv", (path if path.is_dir() else path.parent) / "samples.csv",
                            cwd / "data" / "samples.csv"] if f.is_file()), None)
     extra = []
@@ -692,7 +685,6 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     if "batch_key" in ans:
         txt = set_value(txt, "embedding.batch_key", None if ans["batch_key"] == "none" else ans["batch_key"])
     txt = set_value(txt, "embedding.exclude", [ans["nuclear_channel"]], "# nuclear stain left out of UMAP/Leiden")
-    txt = set_value(txt, "spots.channels", ans["spots"])
     txt = set_value(txt, "thumbnails.channels", ans["thumbnails"])
     Path(out).write_text(txt, encoding="utf-8")
 
@@ -700,7 +692,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     cfg = load_config(out)
     s, sg = cfg["source"], cfg["segmentation"]
     got = {"type": s["type"], "nuclear_channel": sg["nuclear_channel"], "mode": sg["mode"],
-           "exclude": cfg["features"]["exclude"], "spots": cfg["spots"]["channels"], "thumbnails": cfg["thumbnails"]["channels"],
+           "exclude": cfg["features"]["exclude"], "thumbnails": cfg["thumbnails"]["channels"],
            "regions": cfg["regions"]["type"], "compartments": cfg["features"]["compartments"], "grid_px": sg["grid_px"],
            "cofactor": cfg["transform"]["cofactor"], "background_subtracted": cfg["transform"]["background_subtracted"],
            "batch_key": cfg["embedding"]["batch_key"] or "none",
@@ -731,7 +723,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     nxt = f"vollmilch inspect {out}, then vollmilch segment {out}"
     if "cofactors_file" in ans:
         nxt += f", then vollmilch cofactors {out}"
-    ui.say("  Everything else (Cellpose settings, statistics, embedding, report size, spot parameters) has defaults;\n"
+    ui.say("  Everything else (Cellpose settings, statistics, embedding, report size, spot detection) has defaults;\n"
            f"  see the comments in {out}. Next: {nxt}")
     return ans
 

@@ -1,5 +1,5 @@
 # Builds a Seurat object from the files written by `vollmilch to_seurat` (this folder).
-#   Rscript make_seurat.R [folder]   ->  folder/seurat.rds
+#   Rscript make_seurat.R [folder]   ->  folder/__RDS__ (date of the export)
 # counts = raw per-cell intensities, data = asinh(intensity / cofactor) as used by vollmilch;
 # metadata = sample, position, morphology, Leiden clusters, gated populations;
 # reductions = UMAPs (NA for cells outside a subsampled embedding) and "spatial": x and -y in um,
@@ -38,7 +38,7 @@ if ("population" %in% names(obj[[]])) {
   Idents(obj) <- if (length(leiden)) tail(leiden, 1) else "orig.ident"
 }
 
-saveRDS(obj, f("seurat.rds"))
-cat(sprintf("seurat.rds: %d cells x %d markers; reductions: %s; identities: %s\n",
+saveRDS(obj, f("__RDS__"))
+cat(sprintf("__RDS__: %d cells x %d markers; reductions: %s; identities: %s\n",
             ncol(obj), nrow(obj), paste(Reductions(obj), collapse = ", "),
             paste(head(levels(Idents(obj)), 8), collapse = ", ")))

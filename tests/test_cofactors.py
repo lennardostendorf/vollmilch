@@ -225,7 +225,7 @@ def test_to_seurat(synthetic):
     assert np.allclose(data, np.arcsinh(counts / 5), rtol=1e-4, atol=1e-6)  # default cofactor 5
     assert "nucleus_area_um2" in meta.columns and not any(":" in c for c in meta.columns)
     if rds:
-        r = subprocess.run(["Rscript", "-e", f'suppressMessages(library(SeuratObject)); o <- readRDS("{out / "seurat.rds"}"); cat(ncol(o), nrow(o), Reductions(o))'],
+        r = subprocess.run(["Rscript", "-e", f'suppressMessages(library(SeuratObject)); o <- readRDS("{next(out.glob("*_seurat.rds"))}"); cat(ncol(o), nrow(o), Reductions(o))'],
                            capture_output=True, text=True)
         assert r.stdout.split()[:3] == [str(len(cells)), str(len(feats)), "spatial"], r.stdout + r.stderr
 

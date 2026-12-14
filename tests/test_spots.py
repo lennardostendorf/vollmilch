@@ -64,10 +64,10 @@ def test_planted_spots_found_and_assigned(scene):
     img, nuc, _, pts, owner, neg = scene
     spots, tmax, info = detect_spots(img, nuc, np.ones(img.shape, bool), PX, SC)
     assert np.isfinite(info["threshold"])
-    f = cell_features(spots, tmax, int(nuc.max()), "XIST").set_index(np.arange(1, nuc.max() + 1))
+    f = cell_features(spots, tmax, int(nuc.max()), "FISH").set_index(np.arange(1, nuc.max() + 1))
     pos = [k for k in owner if k > 0]
-    hit = (f.loc[pos, "spots:XIST:count"] >= 1).mean()
-    false = (f.loc[sorted(neg), "spots:XIST:count"] >= 1).mean()
+    hit = (f.loc[pos, "spots:FISH:count"] >= 1).mean()
+    false = (f.loc[sorted(neg), "spots:FISH:count"] >= 1).mean()
     assert hit > 0.95, hit
     assert false < 0.03, false
     # outside spots stay outside (no dilation of the masks)
@@ -79,8 +79,8 @@ def test_planted_spots_found_and_assigned(scene):
     assert (spots.loc[spots.object_id > 0, "depth_um"] > 0).all()
     assert (spots.loc[spots.object_id == 0, "depth_um"] < 0).all()
     # top spot features are those of the brightest spot; cells without a spot have 0
-    assert (f.loc[sorted(neg), "spots:XIST:top_integ"] == 0).mean() > 0.97
-    assert (f["spots:XIST:tophat_max"] >= 0).all()
+    assert (f.loc[sorted(neg), "spots:FISH:top_integ"] == 0).mean() > 0.97
+    assert (f["spots:FISH:tophat_max"] >= 0).all()
 
 
 def test_windows_do_not_change_spots(scene):
@@ -114,7 +114,7 @@ def test_noise_threshold_degenerate():
 
 def test_pipeline_report_export(tmp_path, scene):
     """segment -> cells.parquet spot columns, spots.parquet, summary, QC, thumbnails with spot rings;
-    report shows a 'Spots: XIST' group; export applies a gate on spot count and writes spots GeoJSON."""
+    report shows a 'Spots: FISH' group; export applies a gate on spot count and writes spots GeoJSON."""
     from vollmilch.config import load_config
     from vollmilch.export import export_gates
     from vollmilch.pipeline import load_cells, run_segmentation
@@ -125,50 +125,50 @@ def test_pipeline_report_export(tmp_path, scene):
     dapi = np.where(nuc > 0, 3000, 0) + rng.poisson(80, nuc.shape)
     stack = np.stack([ndi.gaussian_filter(dapi.astype(np.float32), 1), img]).clip(0, 65535).astype(np.uint16)
     tifffile.imwrite(tmp_path / "img.ome.tif", stack, ome=True,
-                     metadata={"axes": "CYX", "Channel": {"Name": ["DAPI", "XIST"]}, "PhysicalSizeX": PX, "PhysicalSizeY": PX})
+                     metadata={"axes": "CYX", "Channel": {"Name": ["DAPI", "FISH"]}, "PhysicalSizeX": PX, "PhysicalSizeY": PX})
     (tmp_path / "config.yaml").write_text(
         "project: spots\noutput: out\nsource: {type: ome_tiff, path: img.ome.tif}\nregions: {type: none}\n"
         "segmentation: {backend: watershed, mode: nuclei, diameter_um: 6}\n"
-        "thumbnails: {channels: [DAPI, XIST], max_per_sample: 400}\n"
-        "spots: {channels: [XIST]}\n")
+        "thumbnails: {channels: [DAPI, FISH], max_per_sample: 400}\n"
+        "spots: {channels: [FISH]}\n")
     cfg = load_config(tmp_path / "config.yaml")
     run_segmentation(cfg)
     df = load_cells(cfg)
     for c in ("count", "sum_integ", "top_integ", "top_peak", "top_area", "top_depth", "tophat_max"):
-        assert f"spots:XIST:{c}" in df.columns
+        assert f"spots:FISH:{c}" in df.columns
     sd = cfg.sample_dir("img")
     sp = pd.read_parquet(sd / "spots.parquet")
     assert set(sp.columns) >= {"channel", "x_px", "y_px", "integ", "object_id"} and len(sp) > 100
-    assert abs((df["spots:XIST:count"] >= 1).mean() - 0.5) < 0.15  # about half of the nuclei carry a spot
+    assert abs((df["spots:FISH:count"] >= 1).mean() - 0.5) < 0.15  # about half of the nuclei carry a spot
     meta = json.loads((sd / "meta.json").read_text())
-    s = meta["spots"]["XIST"]
+    s = meta["spots"]["FISH"]
     assert s["n_spots"] == len(sp) and s["pct_chance"] is not None and 0 < s["pct_chance"] < 15
     assert (cfg.out / "spots" / "summary.csv").exists()
-    assert (cfg.out / "qc" / "img_spots_XIST.png").exists()
+    assert (cfg.out / "qc" / "img_spots_FISH.png").exists()
     assert (np.load(sd / "thumbs.npz")["outlines"] & 4).any()
     # counts per cell agree with the spot table
     n_tab = sp[sp.object_id > 0].groupby("object_id").size()
-    got = df.set_index("object_id")["spots:XIST:count"]
+    got = df.set_index("object_id")["spots:FISH:count"]
     assert (got.loc[n_tab.index] == n_tab).all()
 
     html = build_report(cfg).read_text()
-    assert "Spots: XIST" in html and '"spots": true' in html
+    assert "Spots: FISH" in html and '"spots": true' in html
 
     gates = {"format": "vollmilch-gates", "populations": [
-        {"id": "g1", "name": "XIST+", "parent": None, "x": "spots:XIST:count", "y": "spots:XIST:top_integ",
+        {"id": "g1", "name": "FISH+", "parent": None, "x": "spots:FISH:count", "y": "spots:FISH:top_integ",
          "type": "rect", "x0": 0.5, "x1": None, "y0": None, "y1": None, "color": "#ff8800"}]}
     gp = tmp_path / "g.json"
     gp.write_text(json.dumps(gates))
     out = export_gates(cfg, gp, spots=True)
     cls = pd.read_csv(out / "classes.csv")
-    assert (cls["population"] == "XIST+").sum() == (df["spots:XIST:count"] >= 1).sum()
+    assert (cls["population"] == "FISH+").sum() == (df["spots:FISH:count"] >= 1).sum()
     geo = json.loads((out / "img_spots.geojson").read_text())
     assert len(geo["features"]) == len(sp)
     cells = json.loads((out / "img_cells.geojson").read_text())
-    assert "XIST spots: count" in cells["features"][0]["properties"]["measurements"]
+    assert "FISH spots: count" in cells["features"][0]["properties"]["measurements"]
 
     # spots switched off: a rerun removes the spot table and columns
-    (tmp_path / "config.yaml").write_text((tmp_path / "config.yaml").read_text().replace("spots: {channels: [XIST]}\n", ""))
+    (tmp_path / "config.yaml").write_text((tmp_path / "config.yaml").read_text().replace("spots: {channels: [FISH]}\n", ""))
     cfg = load_config(tmp_path / "config.yaml")
     run_segmentation(cfg, reuse_segmentation=True)
     assert not (sd / "spots.parquet").exists()

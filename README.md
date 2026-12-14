@@ -42,7 +42,7 @@ my_project/
 2. the nuclear channel, picked from the channels it just read,
 3. the regions: whole images, a QuPath GeoJSON (files found next to the images are offered) or a label mask,
 4. the segmentation mode (`nuclei`, `expand`, `cells`, or `grid` for squares instead of cells; for `cells` the membrane channels, for `grid` the square size) and where markers are measured (nucleus + cell, cell, nucleus, or also the cytoplasm),
-5. channels to leave out (Blank, Empty, autofluorescence are pre-ticked), spot channels, and thumbnail channels,
+5. channels to leave out (Blank, Empty, autofluorescence are pre-ticked) and thumbnail channels,
 6. the asinh cofactor: one value for all markers (a value suggested from the image's pixels is offered, with typical values for other data), or per-marker values from `vollmilch cofactors` (see Cofactors),
 7. the experimental design, if there is no `samples.csv` yet: the columns to describe the samples (e.g. `condition, patient, run`); it then writes `samples.csv` next to the config, one row per sample found, for you to fill in,
 8. with a samples table: the Harmony batch columns (`sample`, any of its columns, several, or none).
@@ -61,7 +61,7 @@ vollmilch cofactors config.yaml                 # optional: tune asinh cofactors
 vollmilch embed config.yaml
 vollmilch report config.yaml                    # -> vollmilch_out/report.html
 # gate in the browser, click "Save gates"
-vollmilch export config.yaml report_gates.json  # -> vollmilch_out/export/report_gates/
+vollmilch export config.yaml 261214_report_gates.json  # -> vollmilch_out/export/261214_report_gates/
 ```
 
 `vollmilch run config.yaml` does segment + embed + report in one go. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spe config.yaml` to a SpatialExperiment, `vollmilch to_spatialdata config.yaml` to SpatialData, and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see below). `segmentation.mode: grid` analyses squares of tissue instead of cells (see Segmentation).
@@ -145,14 +145,14 @@ Tables are Parquet (`arrow::read_parquet()` in R). The viewer and the embedding 
 
 ## Spots
 
-For RNA FISH (e.g. XIST) or other punctate stains, list the channels in `spots.channels`; `vollmilch segment` then detects spots in them:
+For RNA FISH or other punctate stains, list the channels in `spots.channels` (`vollmilch init` does not ask for them); `vollmilch segment` then detects spots in them:
 
-1. The channel is smoothed (`sigma_px`) and broad background is removed with a white top-hat of radius `background_um` (choose it larger than a spot, or than an RNA cloud such as XIST).
+1. The channel is smoothed (`sigma_px`) and broad background is removed with a white top-hat of radius `background_um` (choose it larger than a spot, or than a nuclear RNA cloud).
 2. Spots are local maxima above a threshold: `threshold: auto` = median + `k` × MAD of the top-hat inside the region (in background-subtracted images, where most pixels are exactly 0, of the positive values), or a fixed number.
 3. Each spot is measured: `peak` (top-hat), `raw_peak`, `integ` (positive top-hat summed within `integ_radius_um`), `area` (pixels ≥ half the peak within `area_radius_um`) and `depth_um` (distance from the edge of its object; negative = outside).
 4. A spot belongs to the nucleus (`assign: nucleus`, default) or cell (`assign: cell`) under its peak pixel. Masks are not dilated, so spots next to a nucleus stay outside it.
 
-Per cell: `spots:<channel>:count`, `sum_integ`, the brightest spot's `top_integ`, `top_peak`, `top_area`, `top_depth` (0 without a spot), and `tophat_max` (brightest top-hat pixel in the object, independent of the threshold). They appear in the viewer as the group *Spots: <channel>*, so an XIST+ gate is a gate on e.g. `count` × `top_integ`. Thumbnails mark the detected spots with cyan rings (*spots* next to *outline*).
+Per cell: `spots:<channel>:count`, `sum_integ`, the brightest spot's `top_integ`, `top_peak`, `top_area`, `top_depth` (0 without a spot), and `tophat_max` (brightest top-hat pixel in the object, independent of the threshold). They appear in the viewer as the group *Spots: <channel>*, so a spot-positive gate is a gate on e.g. `count` × `top_integ`. Thumbnails mark the detected spots with cyan rings (*spots* next to *outline*).
 
 Check `vollmilch_out/qc/<sample>_spots_<channel>.png` (orange rings: spots in an object, cyan: outside) and `vollmilch_out/spots/summary.csv`: threshold, spot counts, % of objects with a spot, spot density outside objects, and `pct_chance`, the % of objects that would catch at least one spot by chance at that density (a baseline for "has a spot" gates). To try another `k` or threshold without segmenting again: `vollmilch segment --reuse-segmentation`.
 
@@ -205,7 +205,7 @@ Every embedding appears in the viewer's UMAP menu ("Immune · Harmony", …), an
 - **Cluster gates**: *Clusters → gates* (Populations panel) adds one gate per Leiden cluster (or per value of another column, e.g. the sample) inside the population being shown, coloured as in the Leiden colouring. They work like drawn gates: gate inside a cluster, rename it, export it. Running `vollmilch embed` again renumbers the clusters, so `vollmilch export` (and the other exports) warn when gates were made on older clusters.
 - **Merging**: renaming a population to the name of another one with the same parent merges the two. Clusters of one column become one gate with both clusters; drawn gates, also on different axes, and mixtures become one population holding the cells of either (each shape is drawn on its own axes). Gates inside the merged population move into the result.
 - **Tables**: counts and % of parent / % of all per sample (CSV).
-- **Save gates** downloads the JSON. Gates also persist in the browser's storage for that report. *Load gates* applies a JSON from a colleague. `vollmilch report --gates g.json` builds a report that opens with those gates.
+- **Save gates** downloads the JSON (`<YYMMDD>_<title>_gates.json`). Gates also persist in the browser's storage for that report. *Load gates* applies a JSON from a colleague. `vollmilch report --gates g.json` builds a report that opens with those gates.
 
 Each sample is capped at `report.max_cells_per_sample` cells (random subset, cells with thumbnails first). The viewer's percentages are then estimates; `vollmilch export` always uses every cell.
 
@@ -241,7 +241,7 @@ The model is saved (`model.npz`) and reused, so samples added later get the same
 ## To Seurat
 
 ```bash
-vollmilch to_seurat config.yaml --gates gates.json   # -> vollmilch_out/seurat/seurat.rds
+vollmilch to_seurat config.yaml --gates gates.json   # -> vollmilch_out/seurat/<YYMMDD>_seurat.rds
 ```
 
 writes a [Seurat](https://satijalab.org/seurat/) object if R with Seurat (v5) is installed, otherwise the files to build one (`Rscript make_seurat.R` in that folder, or `Read10X()` by hand):
@@ -254,7 +254,7 @@ The matrix files are a 10x folder (`matrix.mtx.gz`, `features.tsv.gz`, `barcodes
 ## To SpatialExperiment
 
 ```bash
-vollmilch to_spe config.yaml --gates gates.json   # -> vollmilch_out/spe/spe.rds
+vollmilch to_spe config.yaml --gates gates.json   # -> vollmilch_out/spe/<YYMMDD>_spe.rds
 ```
 
 writes a Bioconductor [SpatialExperiment](https://bioconductor.org/packages/SpatialExperiment/) if R with SpatialExperiment is installed, otherwise the same files as for Seurat (`Rscript make_spe.R` in that folder builds it later):
@@ -269,7 +269,7 @@ writes a Bioconductor [SpatialExperiment](https://bioconductor.org/packages/Spat
 ## To SpatialData
 
 ```bash
-vollmilch to_spatialdata config.yaml --gates gates.json   # -> vollmilch_out/spatialdata.zarr
+vollmilch to_spatialdata config.yaml --gates gates.json   # -> vollmilch_out/<YYMMDD>_spatialdata.zarr
 ```
 
 writes a [SpatialData](https://spatialdata.scverse.org) store for scverse tools (squidpy, spatialdata-plot, napari-spatialdata). Install with the `spatial` extra (see Install).
@@ -289,7 +289,7 @@ Images (`--images`):
 
 ```python
 import vollmilch, spatialdata_plot  # noqa: F401  (spatialdata-plot adds .pl)
-sdata = vollmilch.read_spatialdata("vollmilch_out/spatialdata.zarr")
+sdata = vollmilch.read_spatialdata("vollmilch_out/261214_spatialdata.zarr")
 (sdata.pl.render_images("slide", channel="DAPI")
       .pl.render_labels("Biopsy_A_cells", color="leiden_harmony_1.0_all", table_name="cells")
       .pl.show(coordinate_systems="slide"))
@@ -310,9 +310,9 @@ vollmilch_out/
   images/<image>.ome.tif        (PNG sources)
   report.html
   export/<gates>/  <image>_cells.geojson  classes.csv  population_counts.csv  <image>_spots.geojson
-  seurat/  seurat.rds  make_seurat.R  matrix.mtx.gz  features.tsv.gz  barcodes.tsv.gz  asinh.mtx.gz  ...
-  spe/     spe.rds  make_spe.R  (same files as seurat/)
-  spatialdata.zarr/             (to_spatialdata)
+  seurat/  <YYMMDD>_seurat.rds  make_seurat.R  matrix.mtx.gz  features.tsv.gz  barcodes.tsv.gz  asinh.mtx.gz  ...
+  spe/     <YYMMDD>_spe.rds  make_spe.R  (same files as seurat/)
+  <YYMMDD>_spatialdata.zarr/    (to_spatialdata)
   pixels/  pixels.html  model.npz  clusters.csv  abundance.csv  neighbors.csv  labels/<sample>.tif|png
   vollmilch.log
 ```

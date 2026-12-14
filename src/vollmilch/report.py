@@ -218,6 +218,7 @@ def build_report(cfg, out_path: Path | None = None, gates_path=None, title=None)
         "embeddings": emb_meta, "thumbs": thumb_meta, "blob": blob.index,
         "thumb_blob": tblob.index if tblob else None, "gates": gates,
         "segmentation_mode": cfg["segmentation"]["mode"],
+        "nuclear_channel": cfg["segmentation"].get("nuclear_channel"),
         "grid_um": (cfg["segmentation"]["grid_px"] * float(smeta[0]["pixel_size_um"])
                     if cfg["segmentation"]["mode"] == "grid" and smeta else None),
     }

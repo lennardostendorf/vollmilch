@@ -1,6 +1,6 @@
 """Export to scverse SpatialData (`vollmilch to_spatialdata`), and reading it back with the images.
 
-    spatialdata.zarr
+    <YYMMDD>_spatialdata.zarr  (today's date)
       tables/cells            AnnData: X raw intensities, layers["asinh"], obs = sample, position,
                               morphology, leiden_<res>_<embedding>, populations; obsm spatial + UMAPs;
                               annotates the <sample>_cells labels (region, object_id)
@@ -36,6 +36,7 @@ import pandas as pd
 from . import __version__
 from .gating import load_embeddings
 from .pipeline import completed_samples, load_cells, read_labels
+from .rexport import dated
 from .sources import open_source
 from .tables import cell_matrix, cell_metadata, embedding_coords
 
@@ -150,7 +151,7 @@ def to_spatialdata(cfg, out_path=None, gates_path=None, images="link", compartme
 
     if images not in IMAGE_MODES:
         raise ValueError(f"images must be one of {IMAGE_MODES} (is {images!r})")
-    store = Path(out_path).resolve() if out_path else (cfg.out / "spatialdata.zarr").resolve()
+    store = Path(out_path).resolve() if out_path else (cfg.out / dated("spatialdata.zarr")).resolve()
     if store.exists():
         if not overwrite:
             raise FileExistsError(f"{store} exists; use --overwrite to replace it")

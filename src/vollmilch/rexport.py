@@ -16,6 +16,7 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 from importlib import resources
 from pathlib import Path
 
@@ -79,6 +80,11 @@ def write_r_files(cfg, out: Path, gates_path=None, compartment=None, stat=None, 
                      "source_type": cfg["source"].get("type"), "image_path": os.path.abspath(p) if p else None})
     pd.DataFrame(rows).to_csv(out / "images.csv.gz", index=False)
     return {"n": len(cells), "markers": markers, "compartment": comp, "stat": stat}
+
+
+def dated(name: str) -> str:
+    """Default export file name with today's date in front: 261214_seurat.rds."""
+    return f"{time.strftime('%y%m%d')}_{name}"
 
 
 def write_script(out: Path, name: str, **subs) -> Path:

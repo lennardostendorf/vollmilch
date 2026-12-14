@@ -50,13 +50,13 @@ def test_init_without_terminal_writes_template(tmp_path, capsys):
 def test_set_value_keeps_comments():
     t = template_text()
     t2 = set_value(t, "segmentation.nuclear_channel", "Hoechst 33342")
-    t2 = set_value(t2, "spots.channels", ["XIST", "CD3: T"])
+    t2 = set_value(t2, "spots.channels", ["FISH", "CD3: T"])
     t2 = set_value(t2, "source.pixel_size_um", 0.325, "# from the wizard")  # commented out in the template
     t2 = set_value(t2, "samples_table", "data/s.csv")  # top-level, commented out
     t2 = comment_out(t2, "regions.path")
     d = yaml.safe_load(t2)
     assert d["segmentation"]["nuclear_channel"] == "Hoechst 33342"
-    assert d["spots"]["channels"] == ["XIST", "CD3: T"]
+    assert d["spots"]["channels"] == ["FISH", "CD3: T"]
     assert d["source"]["pixel_size_um"] == 0.325 and d["samples_table"] == "data/s.csv"
     assert "path" not in d["regions"]
     line = next(l for l in t2.splitlines() if "nuclear_channel" in l)
@@ -65,8 +65,8 @@ def test_set_value_keeps_comments():
     # only the edited lines changed
     changed = [(a, b) for a, b in zip(t.splitlines(), t2.splitlines()) if a != b]
     assert len(changed) == 5 and old != line
-    keep = next(l for l in t2.splitlines() if l.lstrip().startswith("channels: [") and "XIST" in l)
-    assert "# e.g. [XIST]" in keep  # comment kept in its column
+    keep = next(l for l in t2.splitlines() if l.lstrip().startswith("channels: [") and "FISH" in l)
+    assert "# e.g. [FISH]" in keep  # comment kept in its column
     with pytest.raises(RuntimeError):
         set_value(t, "segmentation.no_such_key", 1)
 
@@ -123,7 +123,7 @@ def project(tmp_path_factory):
 def test_wizard_qptiff(project):
     out = project / "config.yaml"
     ui = ScriptedPrompter({"Segmentation": "cells", "Membrane": ["PanCK", "NaKATP"], "leave out": ["Ki67"],
-                           "Spot channels": ["CD3"], "Measure markers in": "nucleus + cell + cytoplasm",
+                           "Measure markers in": "nucleus + cell + cytoplasm",
                            "asinh cofactor": "per marker", "Harmony batch": ["batch"]})
     ans = run_wizard(out, ui, cwd=project)
     # defaults offered: the only image in data/, DAPI, the GeoJSON found next to it
@@ -132,8 +132,9 @@ def test_wizard_qptiff(project):
     cfg = load_config(out)
     assert cfg["source"]["type"] == "qptiff" and cfg["source"]["pixel_size_um"] is None  # read from the file
     assert cfg["segmentation"]["mode"] == "cells" and cfg["segmentation"]["cyto_channels"] == ["PanCK", "NaKATP"]
-    assert cfg["features"]["exclude"] == ["Ki67"] and cfg["spots"]["channels"] == ["CD3"]
-    assert cfg["thumbnails"]["channels"] == ["DAPI", "CD3", "PanCK", "NaKATP"]  # nuclear + spots + cyto
+    assert cfg["features"]["exclude"] == ["Ki67"] and cfg["spots"]["channels"] == []  # spots are not asked
+    assert not any("Spot" in q for q in ui.asked)
+    assert cfg["thumbnails"]["channels"] == ["DAPI", "PanCK", "NaKATP"]  # nuclear + cyto
     assert cfg["embedding"]["exclude"] == ["DAPI"]
     assert cfg["samples_table"] == str(project / "data" / "samples.csv")  # found and used silently
     assert cfg["project"] == re.sub(r"\W+", "_", project.name).strip("_")  # the project folder's name

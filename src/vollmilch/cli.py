@@ -386,7 +386,7 @@ def main(argv=None):
     s.add_argument("--spots", action="store_true", help="also write the detected spots: <image>_spots.geojson")
     s.add_argument("-o", "--output", help="output folder (default: <output>/export/<gates name>)")
 
-    s = add("to_seurat", cmd_to_seurat, "Seurat object (seurat.rds, if R with Seurat is installed) or the matrix files to build one")
+    s = add("to_seurat", cmd_to_seurat, "Seurat object (<YYMMDD>_seurat.rds, if R with Seurat is installed) or the matrix files to build one")
     s.add_argument("--gates", help="gates JSON: adds population, population_path and gate_<name> to the metadata")
     s.add_argument("--compartment", help="default: embedding.compartment")
     s.add_argument("--stat", help="default: embedding.stat (must be in features.stats)")
@@ -395,7 +395,7 @@ def main(argv=None):
     s.add_argument("--no-rds", action="store_true", help="only write the files, do not run R")
     s.add_argument("-o", "--output", help="output folder (default: <output>/seurat)")
 
-    s = add("to_spe", cmd_to_spe, "Bioconductor SpatialExperiment (spe.rds, if R with SpatialExperiment is installed) "
+    s = add("to_spe", cmd_to_spe, "Bioconductor SpatialExperiment (<YYMMDD>_spe.rds, if R with SpatialExperiment is installed) "
             "or the matrix files to build one")
     s.add_argument("--gates", help="gates JSON: adds population, population_path and gate_<name> to colData")
     s.add_argument("--compartment", help="default: embedding.compartment")
@@ -414,7 +414,7 @@ def main(argv=None):
     s.add_argument("--stat", help="default: embedding.stat (must be in features.stats)")
     s.add_argument("--samples")
     s.add_argument("--overwrite", action="store_true", help="replace an existing store")
-    s.add_argument("-o", "--output", help="store path (default: <output>/spatialdata.zarr)")
+    s.add_argument("-o", "--output", help="store path (default: <output>/<YYMMDD>_spatialdata.zarr)")
 
     s = add("run", cmd_run, "segment + embed + report")
     s.add_argument("--force", action="store_true")

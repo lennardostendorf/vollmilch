@@ -5,6 +5,7 @@ project folder moved), copied as crops or whole pyramids, or left out."""
 import json
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -77,7 +78,7 @@ def test_link_export(project):
     cfg = project
     df = load_cells(cfg)
     store = to_spatialdata(cfg, gates_path=cfg.out.parent / "gates.json")
-    assert store == (cfg.out / "spatialdata.zarr").resolve()
+    assert store == (cfg.out / f"{time.strftime('%y%m%d')}_spatialdata.zarr").resolve()
     s = sd.read_zarr(store)
     assert not s.images  # link: no pixels in the store
     assert set(s.labels) == {"Biopsy_A_cells", "Biopsy_A_nuclei", "Biopsy_B_cells", "Biopsy_B_nuclei"}
@@ -134,7 +135,7 @@ def test_link_survives_moving_the_project(project, tmp_path, caplog):
     root = project.out.parent
     to_spatialdata(project, out_path=root / "out" / "moved.zarr", overwrite=True)
     dst = tmp_path / "elsewhere"
-    shutil.copytree(root, dst, ignore=shutil.ignore_patterns("samples", "qc", "embeddings", "spatialdata.zarr"))
+    shutil.copytree(root, dst, ignore=shutil.ignore_patterns("samples", "qc", "embeddings", "*spatialdata.zarr"))
     with caplog.at_level(logging.INFO, "vollmilch"):
         s = vollmilch.read_spatialdata(dst / "out" / "moved.zarr")
     assert "slide" in s.images and f"linking images from {dst / 'slide.qptiff'}" in caplog.text  # relative path

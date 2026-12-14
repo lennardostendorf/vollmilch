@@ -1,5 +1,5 @@
 # Builds a SpatialExperiment from the files written by `vollmilch to_spe` (this folder).
-#   Rscript make_spe.R [folder]   ->  folder/spe.rds
+#   Rscript make_spe.R [folder]   ->  folder/__RDS__ (date of the export)
 # assays: counts = raw per-cell intensities, asinh = asinh(intensity / cofactor) as used by vollmilch;
 # rowData = marker, compartment, stat, cofactor; colData = sample (sample_id), position, morphology,
 # Leiden clusters, gated populations; reducedDims = UMAPs (NA for cells outside a subsampled embedding);
@@ -55,7 +55,7 @@ S4Vectors::metadata(spe)$vollmilch <- list(
   images = if (file.exists(f("images.csv.gz"))) read.csv(f("images.csv.gz")) else NULL
 )
 
-saveRDS(spe, f("spe.rds"))
-cat(sprintf("spe.rds: %d cells x %d markers; %d samples; reducedDims: %s; labels: %s\n",
+saveRDS(spe, f("__RDS__"))
+cat(sprintf("__RDS__: %d cells x %d markers; %d samples; reducedDims: %s; labels: %s\n",
             ncol(spe), nrow(spe), length(unique(spe$sample_id)),
             paste(reducedDimNames(spe), collapse = ", "), if (is.null(labels)) "none" else labels))

@@ -83,11 +83,11 @@ features:
   nuclear_texture: true         # DAPI texture/heterogeneity per nucleus
 
 # ---------------------------------------------------------------- spots
-# Spot detection (RNA FISH such as XIST, punctate stains) during `vollmilch segment`: per cell
+# Spot detection (RNA FISH, punctate stains) during `vollmilch segment`: per cell
 # spots:<channel>:count, sum_integ, top_integ, top_peak, top_area, top_depth, tophat_max.
 # Check vollmilch_out/qc/<sample>_spots_<channel>.png and vollmilch_out/spots/summary.csv.
 spots:
-  channels: []                  # e.g. [XIST]; empty = no spot detection
+  channels: []                  # e.g. [FISH]; empty = no spot detection
   assign: nucleus               # nucleus | cell: a spot belongs to the object under its peak pixel
   threshold: auto               # auto = median + k * MAD of the top-hat image, or a number (top-hat units)
   k: 5.0                        # higher = fewer, brighter spots
