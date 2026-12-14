@@ -245,8 +245,8 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
         done = set(completed_samples(cfg))
         want = [r.sample for r in get_regions(cfg, source) if not samples or r.sample in set(samples) or r.name in set(samples)]
         level = "cells" if want and all(w in done for w in want) else "pixels"
-        log.info("cofactors from %s (%s)", level, "all samples segmented" if level == "cells" else
-                 "not all samples segmented yet; once they are, run again for cell-level suggestions")
+        log.info("cofactors from %s (%s)", level, "all samples extracted" if level == "cells" else
+                 "not all samples extracted yet; once they are, run again for cell-level suggestions")
     if level == "pixels":
         regions = get_regions(cfg, source)
         if samples:
@@ -261,7 +261,7 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
     else:
         raise ValueError("level must be auto, pixels or cells")
     if not names:
-        raise ValueError("no samples" + ("" if level == "pixels" else "; run `vollmilch segment` first or use --from pixels"))
+        raise ValueError("no samples" + ("" if level == "pixels" else "; run `vollmilch segment` and `vollmilch extract` first or use --from pixels"))
     log.info("cofactors from %s: %d samples, %d markers", level, len(names), len(markers))
     read_px = level == "pixels" or (is_subtracted and subtracted == "p1-pixels")
     if read_px and regions is None:

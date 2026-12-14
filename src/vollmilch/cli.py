@@ -121,7 +121,7 @@ def cmd_inspect(a):
     cof = cfg["transform"].get("cofactors") or {}
     if cfg["transform"].get("_cofactors_missing"):
         print(f"cofactors   {cfg['transform']['_cofactors_file']} does not exist yet: run `vollmilch cofactors "
-              f"{a.config}` once every sample is segmented (embed, report, export, to_seurat and to_spe need it)")
+              f"{a.config}` once every sample is extracted (embed, report, export, to_seurat and to_spe need it)")
     elif cof:
         unknown = [m for m in cof if m not in src.channel_names]
         f = cfg["transform"].get("_cofactors_file")
@@ -180,11 +180,26 @@ def cmd_samples(a):
 
 
 def cmd_segment(a):
-    from .pipeline import run_segmentation, setup_logging
+    from .pipeline import run_extraction, run_segmentation, setup_logging
 
     cfg = _cfg(a.config)
     setup_logging(cfg.out, a.verbose)
-    run_segmentation(cfg, a.samples.split(",") if a.samples else None, force=a.force, reuse_segmentation=a.reuse_segmentation)
+    samples = a.samples.split(",") if a.samples else None
+    if a.reuse_segmentation:
+        log.warning("`vollmilch segment --reuse-segmentation` is now `vollmilch extract --force`")
+        run_extraction(cfg, samples, force=True)
+        return
+    run_segmentation(cfg, samples, force=a.force, extract=a.extract)
+    if not a.extract:
+        print(f"next: vollmilch extract {a.config}  (features, thumbnails, spots; check vollmilch_out/qc first)")
+
+
+def cmd_extract(a):
+    from .pipeline import run_extraction, setup_logging
+
+    cfg = _cfg(a.config)
+    setup_logging(cfg.out, a.verbose)
+    run_extraction(cfg, a.samples.split(",") if a.samples else None, force=a.force)
 
 
 def cmd_cofactors(a):
@@ -340,15 +355,22 @@ def main(argv=None):
             "sample, columns for the experimental design (condition, patient, ...)")
     s.add_argument("--columns", help="comma-separated columns to add, e.g. condition,patient,run")
 
-    s = add("segment", cmd_segment, "segment every sample and extract features + thumbnails (resumable)")
+    s = add("segment", cmd_segment, "segment every sample: nucleus and cell masks, QC images (resumable); "
+            "then vollmilch extract")
     s.add_argument("--samples", help="comma-separated sample names")
-    s.add_argument("--force", action="store_true", help="redo finished samples")
-    s.add_argument("--reuse-segmentation", action="store_true", help="keep label images; redo features/thumbnails")
+    s.add_argument("--force", action="store_true", help="redo segmented samples")
+    s.add_argument("--extract", action="store_true", help="also extract the features (vollmilch extract)")
+    s.add_argument("--reuse-segmentation", action="store_true", help=argparse.SUPPRESS)  # now: vollmilch extract --force
+
+    s = add("extract", cmd_extract, "features, thumbnails and spots of every segmented sample, from the saved masks "
+            "(resumable; samples are redone when the features, thumbnails or spots settings changed)")
+    s.add_argument("--samples", help="comma-separated sample names")
+    s.add_argument("--force", action="store_true", help="redo samples that are extracted already")
 
     s = add("cofactors", cmd_cofactors, "suggest asinh cofactors per marker; HTML viewer with ridge plots to tune them")
     s.add_argument("--from", dest="level", choices=["auto", "pixels", "cells"], default="auto",
                    help="cells: the segmented cells' intensities (the values that are transformed); pixels: image "
-                        "pixels inside the regions, before segmentation; auto (default): cells once every sample is segmented")
+                        "pixels inside the regions, before segmentation; auto (default): cells once every sample is extracted")
     s.add_argument("--samples", help="comma-separated sample names")
     s.add_argument("--max-pixels", type=int, default=2_000_000, help="pixels sampled per sample (random windows)")
     s.add_argument("--subtracted", choices=["p1-cells", "p1-pixels"], default="p1-cells",
@@ -416,7 +438,7 @@ def main(argv=None):
     s.add_argument("--overwrite", action="store_true", help="replace an existing store")
     s.add_argument("-o", "--output", help="store path (default: <output>/<YYMMDD>_spatialdata.zarr)")
 
-    s = add("run", cmd_run, "segment + embed + report")
+    s = add("run", cmd_run, "segment + extract + embed + report")
     s.add_argument("--force", action="store_true")
     s.add_argument("--no-embed", action="store_true")
 

@@ -85,7 +85,7 @@ def encode_thumbnails(cfg, thumbs: dict, d: pd.DataFrame, pixel_size_um: float):
         for s, z in thumbs.items():
             chs = list(z["channels"])
             if chs != t_chans:
-                log.warning("%s: thumbnail channels %s differ from config %s; re-run segment with --reuse-segmentation", s, chs, t_chans)
+                log.warning("%s: thumbnail channels %s differ from config %s; run `vollmilch extract`", s, chs, t_chans)
                 continue
             for j, o in enumerate(z["ids"]):
                 r = row_of.get((s, int(o)))

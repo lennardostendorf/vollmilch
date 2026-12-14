@@ -137,7 +137,7 @@ def viewer_features(df: pd.DataFrame, cfg, embeddings: dict | None = None):
             cats[leiden_key(name, r, harmony)] = _cluster_strings(e[col])
     if markers and not any(d.get("marker") for d in desc):
         log.warning("no marker columns for report.stats %s in the cell table; if the samples were segmented with other "
-                    "features.stats, run `vollmilch segment --reuse-segmentation`", rc.get("stats"))
+                    "features.stats, run `vollmilch extract`", rc.get("stats"))
     return pd.DataFrame(cols), desc, cats
 
 

@@ -27,7 +27,7 @@ class Project:
 
     @property
     def samples(self) -> list[str]:
-        """Samples whose segmentation finished, in folder order."""
+        """Samples whose features are extracted, in folder order."""
         from .pipeline import completed_samples
 
         return completed_samples(self.cfg)
@@ -53,7 +53,7 @@ class Project:
         return read_labels(self.cfg.sample_dir(sample) / name)
 
     def thumbnails(self, sample: str):
-        """The sample's thumbs.npz (crops taken at segmentation) or None."""
+        """The sample's thumbs.npz (crops taken by `vollmilch extract`) or None."""
         p = self.cfg.sample_dir(sample) / "thumbs.npz"
         return np.load(p, allow_pickle=False) if p.exists() else None
 

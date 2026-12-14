@@ -97,7 +97,7 @@ def test_counts_both_rules(tmp_path, caplog):
     old = df[[c for c in df.columns if not c.endswith(":pos")]]
     with caplog.at_level(logging.WARNING, "vollmilch"):
         assert positive_counts(old, _cfg(tmp_path, "transform: {background_subtracted: true}\n")) == {}
-    assert "segment --reuse-segmentation" in caplog.text
+    assert "vollmilch extract" in caplog.text
 
 
 def test_counts_in_viewer_and_exports(segmented):

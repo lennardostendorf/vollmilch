@@ -720,7 +720,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
         ui.say(f"wrote {st}: " + (f"{len(regs)} sample(s)" if regs else "columns only; `vollmilch samples "
                                    f"{out}` adds the samples once they are found")
                + f". Fill in {', '.join(ans['design_columns'])} before `vollmilch embed`.")
-    nxt = f"vollmilch inspect {out}, then vollmilch segment {out}"
+    nxt = f"vollmilch inspect {out}, then vollmilch segment {out}, then vollmilch extract {out}"
     if "cofactors_file" in ans:
         nxt += f", then vollmilch cofactors {out}"
     ui.say("  Everything else (Cellpose settings, statistics, embedding, report size, spot detection) has defaults;\n"
