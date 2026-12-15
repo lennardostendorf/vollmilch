@@ -935,7 +935,8 @@ function setupUI() {
   $("bSpatial").onclick = () => setAxes("x_um", "y_um");
   const embs = []; for (const c of M.columns) if (c.group === "Embedding" && c.dim === 1) embs.push(c);
   if (!embs.length) $("embRow").style.display = "none";
-  $("embSel").innerHTML = embs.map(c => `<option value="${esc(c.key)}">${esc(c.embedding)} · ${esc(c.variant)}</option>`).join("");
+  const embMeasure = n => ((M.embeddings || []).find(e => e.name === n) || {}).measure;
+  $("embSel").innerHTML = embs.map(c => `<option value="${esc(c.key)}">${esc(c.embedding)} · ${esc(c.variant)}${embMeasure(c.embedding) ? ` · ${esc(embMeasure(c.embedding))}` : ""}</option>`).join("");
   $("bUmap").onclick = () => { const k = $("embSel").value; setAxes(k, k.replace(/_1$/, "_2")); };
   const colOpts = [`<optgroup label="Groups"><option value="pop">Population (deepest gate)</option>${Object.keys(cats).map(k => `<option value="cat:${esc(k)}">${esc(k)}</option>`).join("")}</optgroup>`];
   const groups = new Map(); for (const c of M.columns) { if (!groups.has(c.group)) groups.set(c.group, []); groups.get(c.group).push(c); }

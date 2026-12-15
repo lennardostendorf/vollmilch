@@ -229,6 +229,15 @@ def cmd_embed(a):
 
     cfg = _cfg(a.config, cofactors=True)
     setup_logging(cfg.out, a.verbose)
+    if a.measure:  # any extracted measure, e.g. one of measures.also; default: measures.main
+        from .config import parse_measure
+
+        try:
+            cfg["embedding"]["compartment"], cfg["embedding"]["stat"] = parse_measure(a.measure)
+        except ValueError as e:
+            sys.exit(f"--measure: {e}")
+        if cfg["embedding"]["stat"] == "pos":
+            sys.exit("--measure: pos is a share of pixels, not an intensity")
     df = load_cells(cfg)
     name = a.name or "all"
     if a.population:
@@ -255,6 +264,8 @@ def cmd_embed(a):
         from .report import build_report
 
         build_report(cfg)
+    else:
+        print(f"next: vollmilch report {a.config}  (the report shows the new embedding only once rebuilt)")
 
 
 def cmd_report(a):
@@ -392,6 +403,8 @@ def main(argv=None):
     s.add_argument("--markers", help="comma-separated markers (default: embedding.markers)")
     s.add_argument("--resolutions", help="Leiden resolutions, e.g. 0.5,1,2 (default: embedding.leiden_resolution); "
                                          "one leiden_<res> column each")
+    s.add_argument("--measure", help="measure to embed, e.g. 'nucleus mean' (must be extracted, e.g. one of "
+                                     "measures.also; default: measures.main)")
     s.add_argument("--no-harmony", action="store_true")
     s.add_argument("--report", action="store_true", help="rebuild the report afterwards")
 

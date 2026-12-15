@@ -289,3 +289,26 @@ def test_design_columns_in_exports(tmp_path):
         r = subprocess.run(["Rscript", "-e", f'suppressMessages(library(SpatialExperiment)); s <- readRDS("{next(out.glob("*_spe.rds"))}"); '
                             'cat(table(s$condition, s$sample_id))'], capture_output=True, text=True)
         assert r.stdout.split() == ["0", "900", "900", "0"], r.stdout + r.stderr  # KO/WT x A/B
+
+
+def test_embed_measure(tmp_path):
+    """The embedding follows measures.main; `--measure` embeds another extracted measure."""
+    from vollmilch.cli import main
+
+    cfg = make_cfg(tmp_path, nucleus=True)
+    p = Path(cfg["_config_path"])
+    p.write_text(p.read_text() + "measures: {main: cell mean, also: [nucleus mean]}\n")
+    main(["embed", str(p), "--no-harmony"])
+    assert json.loads((cfg.out / "embeddings" / "all.json").read_text())["measure"] == "cell mean"
+    main(["embed", str(p), "--no-harmony", "--measure", "nucleus mean", "--name", "nuc"])
+    assert json.loads((cfg.out / "embeddings" / "nuc.json").read_text())["measure"] == "nucleus mean"
+    a, b = (pd.read_parquet(cfg.out / "embeddings" / f"{n}.parquet") for n in ("all", "nuc"))
+    assert not np.allclose(a["umap_1"], b["umap_1"])
+    p.write_text(p.read_text().replace("main: cell mean, also: [nucleus mean]", "main: nucleus mean, also: [cell mean]"))
+    main(["embed", str(p), "--no-harmony"])
+    e = json.loads((cfg.out / "embeddings" / "all.json").read_text())
+    assert e["measure"] == "nucleus mean" and e["params"]["compartment"] == "nucleus"
+    with pytest.raises(SystemExit):
+        main(["embed", str(p), "--measure", "cell volume"])
+    with pytest.raises(KeyError):  # not extracted
+        main(["embed", str(p), "--no-harmony", "--measure", "cell median"])
