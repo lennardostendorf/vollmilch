@@ -27,7 +27,7 @@ class Project:
 
     @property
     def samples(self) -> list[str]:
-        """Samples whose features are extracted, in folder order."""
+        """Samples of the config whose features are extracted, in folder order."""
         from .pipeline import completed_samples
 
         return completed_samples(self.cfg)

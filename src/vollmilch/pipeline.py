@@ -258,7 +258,33 @@ def run_extraction(cfg, samples=None, force=False):
 
 
 # ---------------------------------------------------------------------------- loading
+_WARNED_OTHER: set[tuple[str, ...]] = set()
+
+
+def config_samples(cfg) -> set[str] | None:
+    """Names of the samples the config defines (its source and regions). When the images cannot
+    be opened (e.g. a notebook on another machine), the samples of the last `vollmilch segment`
+    (regions.json); None if that is missing too. Cached on cfg while source and regions stay the same."""
+    key = json.dumps([str(cfg.out), cfg["source"], cfg["regions"]], sort_keys=True, default=str)
+    cache = cfg.__dict__.setdefault("_config_samples", {})
+    if key not in cache:
+        try:
+            source = open_source(cfg)
+            try:
+                names = {r.sample for r in get_regions(cfg, source)}
+            finally:
+                source.close()
+        except Exception as e:  # images or region files not available here
+            p = cfg.out / "regions.json"
+            names = {r["sample"] for r in json.loads(p.read_text())} if p.exists() else None
+            log.debug("config samples from %s (%s)", p if names is not None else "nowhere", e)
+        cache[key] = names
+    return cache[key]
+
+
 def completed_samples(cfg) -> list[str]:
+    """Samples of the config whose features are extracted, in folder order. Sample folders the
+    config no longer defines (an earlier run with other regions) are left out, with a warning."""
     root = cfg.out / "samples"
     out = []
     if root.exists():
@@ -266,6 +292,14 @@ def completed_samples(cfg) -> list[str]:
             m = d / "meta.json"
             if m.exists() and json.loads(m.read_text()).get("complete") and (d / "cells.parquet").exists():
                 out.append(d.name)
+    want = config_samples(cfg) if out else None
+    if want is not None:
+        other = [s for s in out if s not in want]
+        if other and (str(root), *other) not in _WARNED_OTHER:  # once, not for every load
+            _WARNED_OTHER.add((str(root), *other))
+            log.warning("ignoring %d sample folder(s) in %s that the config does not define: %s "
+                        "(from an earlier run? move or delete them)", len(other), root, ", ".join(other))
+        out = [s for s in out if s in want]
     return out
 
 
