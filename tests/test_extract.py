@@ -65,3 +65,36 @@ def test_cli_segment_extract(project, capsys):
     assert completed_samples(cfg) == ["Biopsy_A", "Biopsy_B"]
     main(["segment", str(project), "--reuse-segmentation"])  # former spelling of extract --force
     assert completed_samples(cfg) == ["Biopsy_A", "Biopsy_B"]
+
+
+def test_extract_redoes_stale_thumbnails(project):
+    """Thumbnails whose channels differ from thumbnails.channels are extracted again, also for older
+    output that has no record of its feature settings; masks are kept."""
+    import numpy as np
+
+    cfg = load_config(project)
+    run_segmentation(cfg)
+    d = cfg.sample_dir("Biopsy_A")
+    labels_mtime = (d / "cell_labels.tif").stat().st_mtime_ns
+    # older output: no feature_settings in meta.json, thumbnails of other channels
+    m = json.loads((d / "meta.json").read_text())
+    m.pop("feature_settings")
+    (d / "meta.json").write_text(json.dumps(m))
+    with np.load(d / "thumbs.npz") as z:
+        assert list(z["channels"]) == ["DAPI"]
+        old = {k: z[k] for k in z.files}
+    old["channels"] = np.array(["DAPI", "CD3"])
+    np.savez_compressed(d / "thumbs.npz", **old)
+    b_mtime = (cfg.sample_dir("Biopsy_B") / "cells.parquet").stat().st_mtime_ns
+
+    run_extraction(cfg)
+    with np.load(d / "thumbs.npz") as z:
+        assert list(z["channels"]) == ["DAPI"]
+    assert "feature_settings" in json.loads((d / "meta.json").read_text())
+    assert (d / "cell_labels.tif").stat().st_mtime_ns == labels_mtime  # not segmented again
+    assert (cfg.sample_dir("Biopsy_B") / "cells.parquet").stat().st_mtime_ns == b_mtime  # unaffected: skipped
+
+    # a missing thumbs.npz is made again too
+    (d / "thumbs.npz").unlink()
+    run_extraction(cfg)
+    assert (d / "thumbs.npz").exists()
