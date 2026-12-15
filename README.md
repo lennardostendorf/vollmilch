@@ -98,6 +98,8 @@ For PNG sources, vollmilch writes `vollmilch_out/images/<image>.ome.tif` (all ch
 
 Cells are kept if their centroid lies inside the region. Pixels outside the region are blanked before segmentation, so neighbouring biopsies don't leak in.
 
+Only the samples these settings define are used. Sample folders that an earlier run with other regions left in `vollmilch_out/samples/` are ignored by `embed`, `report`, the exports and `open_project` (the log names them); move or delete them to tidy up.
+
 **Experimental design.** `samples_table` (CSV with a `sample` column plus e.g. `patient`, `condition`, `run`) describes the samples. Its columns are colour-by options in the viewer, can be Harmony batch keys (`embedding.batch_key`), and are carried into every export (Seurat metadata, SpatialExperiment colData, SpatialData obs). `vollmilch samples config.yaml --columns condition,patient` writes it next to the config, with one row per sample found and the columns empty, and points the config at it. Run it again after adding images or to add a column: new samples and columns are added, filled-in values stay. `vollmilch inspect` reports samples without a row and empty batch-key cells; `embed` stops on empty batch-key cells.
 
 ## Segmentation
