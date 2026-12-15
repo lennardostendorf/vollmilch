@@ -179,8 +179,10 @@ def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_
             raise ValueError(f"samples table: empty {k!r} for {', '.join(where[:8])}{' ...' if len(where) > 8 else ''}; "
                              f"fill them in or remove {k!r} from embedding.batch_key")
     X, feat_names = feature_matrix(df, cfg, markers)
+    feature_cols = embedding_markers(df, cfg, markers)[1]
     n = len(df)
-    log.info("embedding '%s': %d cells x %d features", name, n, X.shape[1])
+    log.info("embedding '%s': %d cells x %d features (%s)", name, n, X.shape[1],
+             " ".join(feature_cols[0].split(":")[1:]) if feature_cols else "")
     rng = np.random.default_rng(seed)
     m = int(ec.get("max_cells", 200000))
     sub = np.sort(rng.choice(n, m, replace=False)) if n > m else np.arange(n)
@@ -248,7 +250,9 @@ def run_embedding(cfg, df: pd.DataFrame, name: str = "all", markers=None, batch_
     outd = cfg.out / "embeddings"
     outd.mkdir(parents=True, exist_ok=True)
     res.to_parquet(outd / f"{name}.parquet", index=False)
+    comp, stat = feature_cols[0].split(":")[1:] if feature_cols else (ec.get("compartment"), ec.get("stat"))
     meta = {"name": name, "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "n_cells": n, "n_embedded": int(len(sub)), "features": feat_names,
+            "measure": f"{comp} {stat}",
             "batch_key": keys if variants[0][0] == "harmony" else None, "n_pcs": k,
             "variants": [v for v, _ in variants],
             "leiden_columns": leiden_cols,

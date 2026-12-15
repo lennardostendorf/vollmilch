@@ -204,10 +204,17 @@ def build_report(cfg, out_path: Path | None = None, gates_path=None, title=None)
         smeta.append({"sample": s, "image": m["image"], "region": m["name"], "n_total": int((df["sample"] == s).sum()),
                       "n_shown": int((d["sample"] == s).sum()), "pixel_size_um": m["pixel_size_um"]})
     emb_meta = []
+    main = " ".join(cfg["_measures"][0]) if cfg.get("_measures") else None
     for name in embs:
         p = cfg.out / "embeddings" / f"{name}.json"
         if p.exists():
-            emb_meta.append(json.loads(p.read_text()))
+            em = json.loads(p.read_text())
+            pr = em.get("params", {})
+            em.setdefault("measure", f"{pr['compartment']} {pr['stat']}" if pr.get("compartment") and pr.get("stat") else None)
+            if name == "all" and main and em["measure"] and em["measure"] != main:
+                log.warning("embedding 'all' was made from %s, measures.main is %s; run `vollmilch embed` for the "
+                            "main measure (or keep it: `--measure` chose it on purpose)", em["measure"], main)
+            emb_meta.append(em)
     gates = load_gates(gates_path) if gates_path else None
     rid = hashlib.sha1(f"{cfg.out.resolve()}|{cfg.get('project')}".encode()).hexdigest()[:12]
     manifest = {
