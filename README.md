@@ -349,6 +349,12 @@ embs = p.embeddings()              # {name: cell_id, umap_*, leiden_*}
 pop = p.populations(cells, "gates.json")   # deepest gated population per cell
 ```
 
+## Milchprodukte
+
+<p align="center"><img src="docs/milchprodukte/milchprodukte_banner.png" alt="Milchprodukte" width="440"></p>
+
+Vollmilch is the main tool of the Milchprodukte family of multiplex histology software, together with [quattropak](https://github.com/lennardostendorf/quattropak) (figures) and burrata (neighbourhood analysis). The family logo, in SVG and PNG, and the script that draws it are in [docs/milchprodukte](docs/milchprodukte).
+
 ## License
 
 MIT
