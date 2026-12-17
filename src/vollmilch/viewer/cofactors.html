@@ -243,7 +243,7 @@ const csvq = v => { v = String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g,
           + ` the sliders (or type a value), then <b>Download ${esc(csvName)}</b> and save it over <code>${esc(M.cofactors_file)}</code> (relative to <code>${esc(M.config_name)}</code>).`
         : `Tune the sliders (or type a value), then <b>Download cofactors.csv</b>, put it next to <code>${esc(M.config_name)}</code> and set <code>transform: {cofactors: cofactors.csv}</code>.`)
       + ` Markers missing from the file use <code>transform.cofactor</code> (${fmt(M.default_cofactor)}). New cofactors need <code>vollmilch embed</code> and <code>vollmilch report</code> again, not a new segmentation.`
-      + (M.level === "pixels" ? " These suggestions come from image pixels, which are noisier than cell means, so they err on the high side. Once every sample is segmented, running <code>vollmilch cofactors</code> again uses the cells, the values that are actually transformed." : "");
+      + (M.level === "pixels" ? " These suggestions come from image pixels, which are noisier than cell means, so they err on the high side. Once every sample is extracted, running <code>vollmilch cofactors</code> again uses the cells, the values that are actually transformed." : "");
     buildCards();
     const stored = loadLocal() || {};
     M.markers.forEach((m, mi) => { value[mi] = m.current; const s = stored[m.name]; setValue(mi, s > 0 ? s : m.current); });

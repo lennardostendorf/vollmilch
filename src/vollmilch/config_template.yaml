@@ -83,15 +83,15 @@ measures:
 features:
   channels: all                 # all | [list of markers]
   exclude: []                   # e.g. [Blank, Empty, Autofluorescence]
-  positive_fraction: 0.1        # "n positive" per cell and nucleus counts the embedding markers present: with
+  positive_fraction: 0.1        # "n positive" per compartment counts the embedding markers present: with
                                 # transform.background_subtracted, at least this share of the pixels > 0 ...
-  positive_asinh: 1.0           # ... otherwise asinh(value / cofactor) >= this (value: embedding.stat)
-  nuclear_texture: true         # DAPI texture/heterogeneity per nucleus
+  positive_asinh: 1.0           # ... otherwise asinh(value / cofactor) >= this (value: the stat of measures.main)
+  nuclear_texture: true         # texture/heterogeneity of the nuclear channel per nucleus
 
 # ---------------------------------------------------------------- spots
-# Spot detection (RNA FISH, punctate stains) during `vollmilch segment`: per cell
-# spots:<channel>:count, sum_integ, top_integ, top_peak, top_area, top_depth, tophat_max.
-# Check vollmilch_out/qc/<sample>_spots_<channel>.png and vollmilch_out/spots/summary.csv.
+# Spot detection (RNA FISH, punctate stains) during `vollmilch extract` (redone when these settings
+# change): per cell spots:<channel>:count, sum_integ, top_integ, top_peak, top_area, top_depth, tophat_max.
+# Check <output>/qc/<sample>_spots_<channel>.png and <output>/spots/summary.csv.
 spots:
   channels: []                  # e.g. [FISH]; empty = no spot detection
   assign: nucleus               # nucleus | cell: a spot belongs to the object under its peak pixel
@@ -104,15 +104,16 @@ spots:
   area_radius_um: 2.5           # radius for the half-maximum area
   depth_cap_um: 4.0             # spot depth inside its object is measured up to this distance
 
-# Display transform for markers: asinh(value / cofactor). `vollmilch cofactors` suggests
-# per-marker values and has a viewer to tune them; it writes a CSV usable as `cofactors`.
+# Display transform for markers: asinh(value / cofactor). Per-marker values: set `cofactors: cofactors.csv`
+# and run `vollmilch cofactors` after `vollmilch extract`: it saves its suggestions to that file (if it does
+# not exist yet) and writes a viewer to tune them; save the viewer's table over the file. Until the file
+# exists, embed, report and the exports refuse to run.
 transform:
   background_subtracted: false  # true: background set to exactly 0 before vollmilch (e.g. the standard MELC
                                 # preprocessing); `vollmilch cofactors` then suggests the 1st percentile of the
-                                # positive values instead of measuring the background peak
+                                # positive cell values instead of measuring the background peak
   cofactor: 5                   # markers without their own value
-  cofactors: {}                 # per-marker values, e.g. {CD3: 20, CD68: 50}, or a CSV file
-                                # with columns marker,cofactor, e.g. cofactors: cofactors.csv
+  cofactors: {}                 # per-marker values, e.g. {CD3: 20, CD68: 50}, or a CSV file (marker,cofactor)
 
 # ---------------------------------------------------------------- embedding
 embedding:
@@ -123,7 +124,8 @@ embedding:
                                 # e.g. [patient, run]; null = no Harmony
   n_pcs: 20
   n_neighbors: 15
-  leiden_resolution: 1.0         # or a list, e.g. [0.5, 1.0, 2.0]: one leiden_<res> column each
+  leiden_resolution: 1.0        # or a list, e.g. [0.5, 1.0, 2.0]: one Leiden clustering each (leiden_<res>,
+                                # leiden_harmony_<res> with Harmony); `vollmilch embed --resolutions` overrides
   max_cells: 200000             # UMAP on a random subset; Leiden labels transferred to all cells
   seed: 0
 

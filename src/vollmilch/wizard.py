@@ -609,7 +609,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     sug = suggest_cofactor(k, path, ans.get("pixel_size_um"), markers, subtracted=ans["background_subtracted"])
     ci = ui.choice("asinh cofactor", ["one value", "per marker"], 0,
                    [f"one cofactor for all markers (suggested from this image's pixels: {sug:g})",
-                    "suggested per marker by `vollmilch cofactors` after segmenting, saved to cofactors.csv "
+                    "suggested per marker by `vollmilch cofactors` after extracting, saved to cofactors.csv "
                     "(embed and report wait for it)"])
     if ci == 0:
         while True:
@@ -692,7 +692,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
         txt = set_value(txt, "transform.cofactor", ans["cofactor"], "# all markers; `vollmilch cofactors` suggests per-marker values")
     else:
         txt = set_value(txt, "transform.cofactors", ans["cofactors_file"],
-                        "# written by `vollmilch cofactors` once every sample is segmented")
+                        "# written by `vollmilch cofactors` once every sample is extracted")
     if "batch_key" in ans:
         txt = set_value(txt, "embedding.batch_key", None if ans["batch_key"] == "none" else ans["batch_key"])
     txt = set_value(txt, "embedding.exclude", [ans["nuclear_channel"]], "# nuclear stain left out of UMAP/Leiden")
