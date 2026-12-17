@@ -241,7 +241,7 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
     is_subtracted = bool(cfg["transform"].get("background_subtracted"))
     source = open_source(cfg)
     markers = marker_channels(cfg, source)
-    if level == "auto":  # cells once every sample is segmented: those are the values transformed
+    if level == "auto":  # cells once every sample is extracted: those are the values transformed
         done = set(completed_samples(cfg))
         want = [r.sample for r in get_regions(cfg, source) if not samples or r.sample in set(samples) or r.name in set(samples)]
         level = "cells" if want and all(w in done for w in want) else "pixels"
@@ -317,7 +317,7 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
     else:
         what = "background-subtracted (transform.background_subtracted)"
         if subtracted == "p1-cells" and level == "pixels":
-            log.warning("%s: the suggestion is the 1st percentile of the positive cell values, so segment first and "
+            log.warning("%s: the suggestion is the 1st percentile of the positive cell values, so extract first and "
                         "run `vollmilch cofactors` again (or use --subtracted p1-pixels)", what)
         else:
             log.info("%s: cofactor = 1st percentile of the positive %s values", what,
@@ -376,7 +376,7 @@ def run_cofactors(cfg, level="auto", samples=None, max_pixels=2_000_000, out_pat
                      "its table over that file", cf_src)
         else:
             log.warning("%s (transform.cofactors) not written: these suggestions come from image pixels. "
-                        "Segment every sample and run `vollmilch cofactors` again", cf_src)
+                        "Extract every sample and run `vollmilch cofactors` again", cf_src)
 
     blob = Blob()
     for mi in range(Mk):
