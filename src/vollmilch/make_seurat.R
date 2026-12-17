@@ -4,6 +4,7 @@
 # as used by vollmilch; one more assay per further measure (measures.also, e.g. nucleus_mean,
 # cell_median) with the same layers (pos: data = the share of pixels > 0 itself);
 # metadata = sample, position, morphology, Leiden clusters, gated populations;
+# obj@misc$cofactors = markers.csv.gz: feature, marker, compartment, stat, cofactor (row names = feature);
 # reductions = UMAPs (NA for cells outside a subsampled embedding) and "spatial": x and -y in um,
 # so DimPlot(obj, reduction = "spatial") shows the tissue as in the image (metadata y_um is unflipped).
 suppressPackageStartupMessages({
@@ -42,6 +43,11 @@ if (file.exists(f("measures.csv.gz"))) {
   }
 }
 DefaultAssay(obj) <- "__ASSAY__"
+
+# asinh cofactor per marker (used for the data layer of every assay)
+cofactors <- read.csv(f("markers.csv.gz"), check.names = FALSE, stringsAsFactors = FALSE)
+rownames(cofactors) <- cofactors$feature
+obj@misc$cofactors <- cofactors  # not Misc<-, which drops the data.frame class
 
 for (file in list.files(dir, pattern = "^reduction_.*\\.csv\\.gz$")) {
   name <- sub("^reduction_(.*)\\.csv\\.gz$", "\\1", file)

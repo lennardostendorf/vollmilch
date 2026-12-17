@@ -234,13 +234,15 @@ def test_to_seurat(synthetic):
         r = subprocess.run(["Rscript", "-e", f'suppressMessages(library(SeuratObject)); o <- readRDS("{next(out.glob("*_seurat.rds"))}"); '
                             'cat(ncol(o), nrow(o), Reductions(o), "|", Assays(o), "|", DefaultAssay(o), "|", '
                             'round(sum(LayerData(o, assay = "nucleus_mean", layer = "counts")["CD3", ]), 1), "|", '
-                            'round(sum(LayerData(o, assay = "nucleus_mean", layer = "data")["CD3", ]), 3))'],
+                            'round(sum(LayerData(o, assay = "nucleus_mean", layer = "data")["CD3", ]), 3), "|", '
+                            'o@misc$cofactors["CD3", "cofactor"], "|", Misc(o, "cofactors")$marker)'],
                            capture_output=True, text=True)
         parts = [p.split() for p in r.stdout.split("|")]
         assert parts[0][:3] == [str(len(cells)), str(len(feats)), "spatial"], r.stdout + r.stderr
         assert parts[1] == ["Protein", "nucleus_mean"] and parts[2] == ["Protein"]
         assert abs(float(parts[3][0]) - np.nansum(df["CD3:nucleus:mean"])) < 1
         assert abs(float(parts[4][0]) - np.nansum(np.arcsinh(df["CD3:nucleus:mean"] / 5))) < 0.01
+        assert parts[5] == ["5"] and parts[6] == ms.CHANNELS  # obj@misc$cofactors: the markers.csv.gz table
 
 
 def test_config_stats_follow_features(synthetic):
