@@ -130,6 +130,16 @@ def segment_sample(source, region, cfg, backend=None, force=False):
     return backend
 
 
+def stored_thumbnail_channels(d: Path, meta: dict) -> list[str] | None:
+    """Channels of the sample's thumbs.npz; [] when it has none although it has objects (deleted, or
+    extracted without thumbnail channels); None when there is nothing to compare (no objects)."""
+    p = d / "thumbs.npz"
+    if p.exists():
+        with np.load(p, allow_pickle=False) as z:
+            return [str(c) for c in z["channels"]]
+    return [] if meta.get("n_objects") else None
+
+
 def extract_sample(source, region, cfg, force=False) -> bool:
     """Features, thumbnails and spots of one segmented sample, from its saved masks: cells.parquet,
     thumbs.npz, spots.parquet; meta.json then says complete. Skipped when done with the same
@@ -140,10 +150,16 @@ def extract_sample(source, region, cfg, force=False) -> bool:
     meta = _read_meta(d)
     settings = feature_settings(cfg)
     if not force and meta.get("complete") and (d / "cells.parquet").exists():
-        if meta.get("feature_settings", settings) == settings:  # older output has no record: kept
+        stored = stored_thumbnail_channels(d, meta) if int(cfg["thumbnails"].get("max_per_sample", 3000)) > 0 else None
+        want = list(cfg["thumbnails"].get("channels") or [])
+        if stored is not None and stored != want:  # also caught when the settings record is missing (older output)
+            log.info("%s: thumbnail channels %s differ from the config's %s; extracting again", region.sample,
+                     stored, want)
+        elif meta.get("feature_settings", settings) == settings:  # older output has no record: kept
             log.info("%s: features extracted already (use --force to redo)", region.sample)
             return False
-        log.info("%s: feature settings changed since the last extraction; extracting again", region.sample)
+        else:
+            log.info("%s: feature settings changed since the last extraction; extracting again", region.sample)
     t0 = time.time()
     grid_mode = cfg["segmentation"]["mode"] == "grid"
     if grid_mode != (meta.get("segmentation_mode") == "grid"):
