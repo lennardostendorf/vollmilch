@@ -133,6 +133,9 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
     <button id="mRect" title="Drag a rectangle gate. Edges dragged to the plot border are open (infinite).">Rectangle gate</button>
     <button id="mPoly" title="Click vertices; double-click, Enter or click the first vertex to close; Esc cancels">Polygon gate</button>
     <input type="text" id="gName" placeholder="new gate name" style="width:150px">
+    <button id="bPlot" title="Download the plot as shown, with its legend and gates (all split panels, also those scrolled out of view)">Save plot</button>
+    <select id="plotFmt" title="PNG: 2, 4 or 8 times the size on screen. SVG: dots as one embedded image, axes, text, gates and legend as editable vectors."><option value="png2">PNG 2×</option><option value="png4" selected>PNG 4×</option><option value="png8">PNG 8×</option><option value="svg">SVG</option></select>
+    <span id="plotNote" class="small"></span>
     <span class="sp" style="flex:1"></span>
     <span id="crumbs"></span>
   </div>
@@ -163,6 +166,7 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
   <p><b>Thumbnails.</b> Only the nuclear channel is shown at first. Switch channels on/off, choose colours and set the black (left) and white (right) points. Outlines show the nucleus and the cell of the centred object.</p>
   <p><b>Saving.</b> Gates are stored in this browser automatically. <i>Save gates</i> downloads a JSON that you can share, load into another copy of this report, or apply to <i>all</i> cells and send to QuPath:</p>
   <p><span class="kbd">vollmilch export config.yaml gates.json</span></p>
+  <p><b>Save plot</b> (above the plot) downloads the plot as shown, with a colour legend on its right and the gates of the population shown, but without the hover and selection rings. Split views are saved whole, with the panels scrolled out of view. <i>PNG 2× / 4× / 8×</i> draws it again at that multiple of the size on screen (smaller only for very large split views). <i>SVG</i> keeps axes, text, gates and legend as vectors, editable in Illustrator or Inkscape, and the dots as one embedded high-resolution image, so the file stays small with many cells. Text uses Arial/Helvetica.</p>
   <p><b>Keys:</b> <span class="kbd">Esc</span> cancel polygon · <span class="kbd">Enter</span> close polygon</p>
   <p class="small" id="helpMeta"></p>
   <button onclick="document.getElementById('help').style.display='none'">Close</button>
@@ -402,6 +406,8 @@ function niceTicks(a, b, n = 6) {
   for (let v = Math.ceil(a / step) * step; v <= b + 1e-12; v += step) out.push(+v.toFixed(12)); return out;
 }
 function ellipsize(ctx, s, w) { if (ctx.measureText(s).width <= w) return s; while (s.length > 1 && ctx.measureText(s + "…").width > w) s = s.slice(0, -1); return s + "…"; }
+let FF = "system-ui,sans-serif";  // plot font; plot exports use Arial/Helvetica, so a saved SVG looks the same on every computer
+const ff = (px, weight = "") => `${weight ? weight + " " : ""}${px}px ${FF}`;
 function render() {
   if (!visible) return;
   XV = axisVals(S.x, S.logx); YV = axisVals(S.y, S.logy);
@@ -409,8 +415,6 @@ function render() {
   DPR = Math.max(1, Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_PIXELS / (W * H))));  // tall split views: fewer device pixels
   $("plotInner").style.height = H + "px";
   for (const c of [plot, ov]) { c.style.width = W + "px"; c.style.height = H + "px"; c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
-  const w = plot.width, h = plot.height, img = pctx.createImageData(w, h), d = img.data;
-  for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = 255; }
   // dot size: manual, or automatic from the number of cells plotted and the plot area
   if (S.autoSize) {
     // split view: as dense as the fullest panel; with a shared range at least half of all cells (small groups
@@ -423,33 +427,9 @@ function render() {
     $("ptSize").value = S.size;
   }
   $("ptSizeV").textContent = S.size + " px";
-  const s = Math.max(1, Math.round(S.size * DPR)), a = S.alpha, half = Math.floor(s / 2);
-  // round dot stamp (offsets inside a disc of diameter s)
-  const mdx = [], mdy = [], c0 = (s - 1) / 2, r2 = (s / 2) ** 2 + (s > 3 ? 0.25 : 1);
-  for (let yy = 0; yy < s; yy++) for (let xx = 0; xx < s; xx++) if ((xx - c0) ** 2 + (yy - c0) ** 2 <= r2) { mdx.push(xx); mdy.push(yy); }
-  const nm = mdx.length;
-  const clip = PANELS.map(p => [Math.round(pL(p) * DPR), Math.round(pR(p) * DPR), Math.round(pT(p) * DPR), Math.round(pB(p) * DPR)]);
-  const GS = 6, gw = Math.ceil(W / GS) + 1, gh = Math.ceil(H / GS) + 1;
-  const head = new Int32Array(gw * gh).fill(-1), next = new Int32Array(N).fill(-1);
-  PX = new Float32Array(N).fill(NaN); PY = new Float32Array(N).fill(NaN);
-  for (let k = 0; k < N; k++) {
-    const i = drawOrder[k], pi = cellPanel[i]; if (pi < 0) continue;
-    const x = XV[i], y = YV[i]; if (!(isFinite(x) && isFinite(y))) continue;
-    PAN = PANELS[pi]; const [gx0, gx1, gy0, gy1] = clip[pi];
-    const X = sx(x), Y = sy(y); const px = Math.round(X * DPR) - half, py = Math.round(Y * DPR) - half;
-    if (px + s <= gx0 || px >= gx1 || py + s <= gy0 || py >= gy1) continue;
-    PAN.shown++; PX[i] = X; PY[i] = Y;
-    const r = colR[i], g = colG[i], b = colB[i];
-    for (let m = 0; m < nm; m++) {
-      const xx = px + mdx[m], yy = py + mdy[m];
-      if (xx < gx0 || xx >= gx1 || yy < gy0 || yy >= gy1) continue;
-      const o = (yy * w + xx) * 4;
-      d[o] += (r - d[o]) * a; d[o + 1] += (g - d[o + 1]) * a; d[o + 2] += (b - d[o + 2]) * a;
-    }
-    const cx = Math.floor(X / GS), cy = Math.floor(Y / GS), gi = cy * gw + cx; next[i] = head[gi]; head[gi] = i;
-  }
+  const img = pctx.createImageData(plot.width, plot.height);
+  grid = stampDots(img.data, plot.width, plot.height, DPR, true);
   pctx.putImageData(img, 0, 0);
-  grid = {head, next, gw, gh, GS};
   // gate labels count the cells of each panel
   gateCounts = new Map();
   for (const {p} of gatesForView()) {
@@ -457,34 +437,68 @@ function render() {
     if (m) for (let i = 0; i < N; i++) if (m[i] && cellPanel[i] >= 0) c[cellPanel[i]]++;
     gateCounts.set(p.id, c);
   }
-  // axes, per panel; axis titles only along the bottom and left edge of the grid
+  pctx.save(); pctx.scale(DPR, DPR); drawAxes(pctx); pctx.restore();
+  drawOverlay();
+}
+// the dots of all panels into an RGBA buffer of w x h device px (`scale` device px per CSS px), blended onto white.
+// screen: also note where each cell is drawn (PX, PY), the cells shown per panel, and return the hover grid.
+function stampDots(d, w, h, scale, screen) {
+  for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = 255; }
+  const s = Math.max(1, Math.round(S.size * scale)), a = S.alpha, half = Math.floor(s / 2);
+  // round dot stamp (offsets inside a disc of diameter s)
+  const mdx = [], mdy = [], c0 = (s - 1) / 2, r2 = (s / 2) ** 2 + (s > 3 ? 0.25 : 1);
+  for (let yy = 0; yy < s; yy++) for (let xx = 0; xx < s; xx++) if ((xx - c0) ** 2 + (yy - c0) ** 2 <= r2) { mdx.push(xx); mdy.push(yy); }
+  const nm = mdx.length;
+  const clip = PANELS.map(p => [Math.round(pL(p) * scale), Math.min(w, Math.round(pR(p) * scale)), Math.round(pT(p) * scale), Math.min(h, Math.round(pB(p) * scale))]);
+  const GS = 6, gw = Math.ceil(W / GS) + 1, gh = Math.ceil(H / GS) + 1;
+  let head = null, next = null;
+  if (screen) { head = new Int32Array(gw * gh).fill(-1); next = new Int32Array(N).fill(-1); PX = new Float32Array(N).fill(NaN); PY = new Float32Array(N).fill(NaN); }
+  for (let k = 0; k < N; k++) {
+    const i = drawOrder[k], pi = cellPanel[i]; if (pi < 0) continue;
+    const x = XV[i], y = YV[i]; if (!(isFinite(x) && isFinite(y))) continue;
+    PAN = PANELS[pi]; const [gx0, gx1, gy0, gy1] = clip[pi];
+    const X = sx(x), Y = sy(y); const px = Math.round(X * scale) - half, py = Math.round(Y * scale) - half;
+    if (px + s <= gx0 || px >= gx1 || py + s <= gy0 || py >= gy1) continue;
+    const r = colR[i], g = colG[i], b = colB[i];
+    for (let m = 0; m < nm; m++) {
+      const xx = px + mdx[m], yy = py + mdy[m];
+      if (xx < gx0 || xx >= gx1 || yy < gy0 || yy >= gy1) continue;
+      const o = (yy * w + xx) * 4;
+      d[o] += (r - d[o]) * a; d[o + 1] += (g - d[o + 1]) * a; d[o + 2] += (b - d[o + 2]) * a;
+    }
+    if (!screen) continue;
+    PAN.shown++; PX[i] = X; PY[i] = Y;
+    const cx = Math.floor(X / GS), cy = Math.floor(Y / GS), gi = cy * gw + cx; next[i] = head[gi]; head[gi] = i;
+  }
+  return screen ? {head, next, gw, gh, GS} : null;
+}
+// frames, ticks, axis titles, cell counts and panel titles, in CSS px (ctx: a canvas context or an SvgCtx)
+function drawAxes(ctx) {
+  // axis titles only along the bottom and left edge of the grid
   const split = PANELS[0].label !== null;
-  pctx.save(); pctx.scale(DPR, DPR);
   for (const p of PANELS) {
     PAN = p;
     const below = PANELS.some(q => q.row === p.row + 1 && q.col === p.col);
-    pctx.strokeStyle = "#9aa1ad"; pctx.lineWidth = 1; pctx.strokeRect(pL(p) + .5, pT(p) + .5, pR(p) - pL(p), pB(p) - pT(p));
-    pctx.fillStyle = "#4a5160"; pctx.font = "11px system-ui,sans-serif";
-    pctx.textAlign = "center"; pctx.textBaseline = "top";
-    for (const t of niceTicks(p.R.x0, p.R.x1, split ? 5 : 6)) { const X = sx(t); pctx.fillRect(X, pB(p), 1, 4); pctx.fillText(fmt(S.logx ? Math.pow(10, t) : t), X, pB(p) + 6); }
-    pctx.textAlign = "right"; pctx.textBaseline = "middle";
-    for (const t of niceTicks(p.R.y0, p.R.y1, split ? 5 : 6)) { const Y = sy(t); pctx.fillRect(pL(p) - 4, Y, 4, 1); pctx.fillText(fmt(S.logy ? Math.pow(10, t) : t), pL(p) - 6, Y); }
-    pctx.font = "12px system-ui,sans-serif"; pctx.fillStyle = "#1d2330"; pctx.textAlign = "center"; pctx.textBaseline = "bottom";
-    if (!below) pctx.fillText(axisLabel(S.x, S.logx), (pL(p) + pR(p)) / 2, p.oy + p.h - 4);
-    if (p.col === 0) { pctx.save(); pctx.translate(p.ox + 13, (pT(p) + pB(p)) / 2); pctx.rotate(-Math.PI / 2); pctx.textBaseline = "middle"; pctx.fillText(axisLabel(S.y, S.logy), 0, 0); pctx.restore(); }
-    pctx.font = "11px system-ui,sans-serif"; pctx.fillStyle = "#6b7385"; pctx.textBaseline = "top";
+    ctx.strokeStyle = "#9aa1ad"; ctx.lineWidth = 1; ctx.strokeRect(pL(p) + .5, pT(p) + .5, pR(p) - pL(p), pB(p) - pT(p));
+    ctx.fillStyle = "#4a5160"; ctx.font = ff(11);
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    for (const t of niceTicks(p.R.x0, p.R.x1, split ? 5 : 6)) { const X = sx(t); ctx.fillRect(X, pB(p), 1, 4); ctx.fillText(fmt(S.logx ? Math.pow(10, t) : t), X, pB(p) + 6); }
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    for (const t of niceTicks(p.R.y0, p.R.y1, split ? 5 : 6)) { const Y = sy(t); ctx.fillRect(pL(p) - 4, Y, 4, 1); ctx.fillText(fmt(S.logy ? Math.pow(10, t) : t), pL(p) - 6, Y); }
+    ctx.font = ff(12); ctx.fillStyle = "#1d2330"; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+    if (!below) ctx.fillText(axisLabel(S.x, S.logx), (pL(p) + pR(p)) / 2, p.oy + p.h - 4);
+    if (p.col === 0) { ctx.save(); ctx.translate(p.ox + 13, (pT(p) + pB(p)) / 2); ctx.rotate(-Math.PI / 2); ctx.textBaseline = "middle"; ctx.fillText(axisLabel(S.y, S.logy), 0, 0); ctx.restore(); }
+    ctx.font = ff(11); ctx.fillStyle = "#6b7385"; ctx.textBaseline = "top";
     const nTxt = `${p.shown.toLocaleString()} ${UNIT}${split ? "" : " plotted"}`;
-    if (!split) { pctx.textAlign = "right"; pctx.fillText(nTxt, pR(p) - 4, pT(p) + 4); continue; }
+    if (!split) { ctx.textAlign = "right"; ctx.fillText(nTxt, pR(p) - 4, pT(p) + 4); continue; }
     // title strip: swatch, group, cells
     const ty = p.oy + MG.t + 2;
-    pctx.fillStyle = p.color; pctx.fillRect(pL(p), ty + 1, 10, 10);
-    pctx.textAlign = "right"; pctx.fillStyle = "#6b7385"; pctx.fillText(nTxt, pR(p), ty);
-    const nw = pctx.measureText(nTxt).width;
-    pctx.font = "600 12px system-ui,sans-serif"; pctx.textAlign = "left"; pctx.fillStyle = "#1d2330";
-    pctx.fillText(ellipsize(pctx, p.label, pR(p) - pL(p) - 24 - nw), pL(p) + 15, ty - 1);
+    ctx.fillStyle = p.color; ctx.fillRect(pL(p), ty + 1, 10, 10);
+    ctx.textAlign = "right"; ctx.fillStyle = "#6b7385"; ctx.fillText(nTxt, pR(p), ty);
+    const nw = ctx.measureText(nTxt).width;
+    ctx.font = ff(12, "600"); ctx.textAlign = "left"; ctx.fillStyle = "#1d2330";
+    ctx.fillText(ellipsize(ctx, p.label, pR(p) - pL(p) - 24 - nw), pL(p) + 15, ty - 1);
   }
-  pctx.restore();
-  drawOverlay();
 }
 function axisLabel(key, log) { const c = colInfo[key]; if (!c) return key; let s;
   if (c.group.startsWith("Markers")) s = `${c.label} · ${c.group.replace("Markers: ", "")}`;
@@ -501,38 +515,45 @@ function gatesForView() {
     const shapes = (p.type === "union" ? p.parts || [] : [p]).filter(onAxes); if (shapes.length) out.push({p, shapes}); }
   return out;
 }
+// the gates of panel pi with their names and counts, clipped to its plot area
+function drawGates(ctx, pi, views) {
+  const P = PANELS[pi]; PAN = P;
+  ctx.save(); ctx.beginPath(); ctx.rect(pL(P), pT(P), pR(P) - pL(P), pB(P) - pT(P)); ctx.clip();
+  ctx.lineWidth = 1.6; ctx.font = ff(12, "600");
+  for (const {p, shapes} of views) {
+    ctx.strokeStyle = p.color; ctx.fillStyle = p.color + "18";
+    let lx, ly;
+    shapes.forEach((q, si) => { ctx.beginPath(); let qx, qy;
+      if (q.type === "rect") {
+        const X0 = q.x0 == null ? pL(P) - 5 : sx(q.x0), X1 = q.x1 == null ? pR(P) + 5 : sx(q.x1);
+        const Ya = q.y0 == null ? (isSpatial() ? pT(P) - 5 : pB(P) + 5) : sy(q.y0), Yb = q.y1 == null ? (isSpatial() ? pB(P) + 5 : pT(P) - 5) : sy(q.y1);
+        ctx.rect(Math.min(X0, X1), Math.min(Ya, Yb), Math.abs(X1 - X0), Math.abs(Yb - Ya)); qx = Math.max(Math.min(X0, X1), pL(P)) + 4; qy = Math.max(Math.min(Ya, Yb), pT(P)) + 4;
+      } else {
+        q.vertices.forEach((v, k) => { const X = sx(v[0]), Y = sy(v[1]); k ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.closePath();
+        qx = Math.min(...q.vertices.map(v => sx(v[0]))); qy = Math.min(...q.vertices.map(v => sy(v[1]))) - 2;
+      }
+      ctx.fill(); ctx.stroke(); if (si === 0) { lx = qx; ly = qy; } });
+    const c = gateCounts.get(p.id), n = c ? c[pi] : 0;
+    const txt = `${p.name}  ${n.toLocaleString()}`; ctx.textBaseline = "top"; ctx.textAlign = "left";
+    const tw = ctx.measureText(txt).width; ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fillRect(lx - 2, ly - 1, tw + 4, 15); ctx.fillStyle = p.color; ctx.fillText(txt, lx, ly);
+  }
+  ctx.restore();
+}
 function drawOverlay() {
   octx.setTransform(DPR, 0, 0, DPR, 0, 0); octx.clearRect(0, 0, W, H);
   const views = gatesForView();
   PANELS.forEach((P, pi) => {
-    PAN = P;
-    octx.save(); octx.beginPath(); octx.rect(pL(P), pT(P), pR(P) - pL(P), pB(P) - pT(P)); octx.clip();
-    octx.lineWidth = 1.6; octx.font = "600 12px system-ui,sans-serif";
-    for (const {p, shapes} of views) {
-      octx.strokeStyle = p.color; octx.fillStyle = p.color + "18";
-      let lx, ly;
-      shapes.forEach((q, si) => { octx.beginPath(); let qx, qy;
-        if (q.type === "rect") {
-          const X0 = q.x0 == null ? pL(P) - 5 : sx(q.x0), X1 = q.x1 == null ? pR(P) + 5 : sx(q.x1);
-          const Ya = q.y0 == null ? (isSpatial() ? pT(P) - 5 : pB(P) + 5) : sy(q.y0), Yb = q.y1 == null ? (isSpatial() ? pB(P) + 5 : pT(P) - 5) : sy(q.y1);
-          octx.rect(Math.min(X0, X1), Math.min(Ya, Yb), Math.abs(X1 - X0), Math.abs(Yb - Ya)); qx = Math.max(Math.min(X0, X1), pL(P)) + 4; qy = Math.max(Math.min(Ya, Yb), pT(P)) + 4;
-        } else {
-          q.vertices.forEach((v, k) => { const X = sx(v[0]), Y = sy(v[1]); k ? octx.lineTo(X, Y) : octx.moveTo(X, Y); }); octx.closePath();
-          qx = Math.min(...q.vertices.map(v => sx(v[0]))); qy = Math.min(...q.vertices.map(v => sy(v[1]))) - 2;
-        }
-        octx.fill(); octx.stroke(); if (si === 0) { lx = qx; ly = qy; } });
-      const c = gateCounts.get(p.id), n = c ? c[pi] : 0;
-      const txt = `${p.name}  ${n.toLocaleString()}`; octx.textBaseline = "top"; octx.textAlign = "left";
-      const tw = octx.measureText(txt).width; octx.fillStyle = "rgba(255,255,255,.85)"; octx.fillRect(lx - 2, ly - 1, tw + 4, 15); octx.fillStyle = p.color; octx.fillText(txt, lx, ly);
-    }
+    drawGates(octx, pi, views);
     if (draft && draft.pi === pi) {
+      PAN = P;
+      octx.save(); octx.beginPath(); octx.rect(pL(P), pT(P), pR(P) - pL(P), pB(P) - pT(P)); octx.clip();
       octx.strokeStyle = "#111"; octx.setLineDash([5, 4]); octx.lineWidth = 1.2; octx.beginPath();
       if (draft.type === "rect" || draft.type === "box") { const [ax, ay] = draft.a, [bx, by] = draft.b; octx.rect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay)); }
       else if (draft.type === "poly") { draft.pts.forEach((v, k) => { const X = sx(v[0]), Y = sy(v[1]); k ? octx.lineTo(X, Y) : octx.moveTo(X, Y); }); if (draft.cur) octx.lineTo(draft.cur[0], draft.cur[1]);
         for (const v of draft.pts) { octx.fillStyle = "#111"; octx.fillRect(sx(v[0]) - 2, sy(v[1]) - 2, 4, 4); } }
       octx.stroke(); octx.setLineDash([]);
+      octx.restore();
     }
-    octx.restore();
   });
   const hv = S.hover;
   if (hv >= 0 && hv !== S.highlight && PX && isFinite(PX[hv])) {
@@ -544,6 +565,136 @@ function drawOverlay() {
     // selected cell: a white ring under a dark one, visible on the white plot and on every cluster colour
     for (const [c, w] of [["#ffffff", 3.5], ["#2b3441", 1.5]]) { octx.strokeStyle = c; octx.lineWidth = w; octx.beginPath(); octx.arc(X, Y, Math.max(7, S.size / 2 + 4), 0, 2 * Math.PI); octx.stroke(); }
   }
+}
+
+// ------------------------------------------------------------------ "Save plot": the plot as shown, sharper, with its legend
+// PNG: everything drawn again at 2, 4 or 8 times the screen size. SVG: the dots as one embedded image (4x),
+// frames, ticks, text, gates and legend as vectors. Hover and selection rings and an unfinished gate are left out.
+const EXPORT_MAX_PX = 64e6, EXPORT_MAX_SIDE = 16384, LEG_GAP = 16, LEG_ROW = 16, LEG_MAX_W = 260;
+// the colour legend: the groups that have plotted cells, or the colour bar
+function legendSpec() {
+  const cb = S.colorBy, has = codes => { const u = new Uint8Array(65536); for (let i = 0; i < N; i++) if (cellPanel[i] >= 0) u[codes(i) + 1] = 1; return k => u[k + 1] === 1; };
+  if (cb.startsWith("cat:")) {
+    const c = cats[cb.slice(4)], on = has(i => c.codes[i]), ks = c.levels.map((_, k) => k).filter(on);
+    return {title: cb.slice(4), items: ks.slice(0, 60).map(k => ({label: c.levels[k], color: CAT_PAL[k % CAT_PAL.length], ind: 0})), more: Math.max(0, ks.length - 60)};
+  }
+  if (cb === "pop") {
+    const on = has(i => deepest[i]), items = ordered.filter((_, k) => on(k)).map(({p, depth}) => ({label: p.name, color: p.color, ind: depth}));
+    if (on(-1)) items.unshift({label: "not gated", color: "#bec2ca", ind: 0});
+    return {title: "Population", items, more: 0};
+  }
+  return {title: axisLabel(cb.slice(4), false), bar: colorScale};
+}
+// draws the legend with its top left at (x, y); returns its size. measure: size only (ctx: a canvas context to measure text)
+function drawLegend(ctx, spec, x, y, measure = false) {
+  ctx.font = ff(12, "600"); const title = ellipsize(ctx, spec.title, LEG_MAX_W); let w = ctx.measureText(title).width, h = 20;
+  if (!measure) { ctx.fillStyle = "#1d2330"; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText(title, x, y); }
+  ctx.font = ff(11);
+  if (spec.bar) {
+    const bw = 140; w = Math.max(w, bw);
+    if (!measure) {
+      VIR.forEach((c, k) => { ctx.fillStyle = c; ctx.fillRect(x + k * bw / VIR.length, y + h, bw / VIR.length + (k < VIR.length - 1 ? 0.5 : 0), 10); });
+      ctx.fillStyle = "#4a5160"; ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillText(fmt(spec.bar.lo), x, y + h + 14);
+      ctx.textAlign = "right"; ctx.fillText(fmt(spec.bar.hi), x + bw, y + h + 14);
+      ctx.textAlign = "left"; ctx.fillStyle = "#6b7385"; ctx.fillText("1st–99th percentile", x, y + h + 30);
+    }
+    w = Math.max(w, ctx.measureText("1st–99th percentile").width); h += 46;
+  } else {
+    for (const it of spec.items) {
+      const ix = 10 * it.ind, lab = ellipsize(ctx, String(it.label), LEG_MAX_W - ix - 15);
+      w = Math.max(w, ix + 15 + ctx.measureText(lab).width);
+      if (!measure) { ctx.fillStyle = it.color; ctx.fillRect(x + ix, y + h + 2, 10, 10); ctx.fillStyle = "#1d2330"; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText(lab, x + ix + 15, y + h); }
+      h += LEG_ROW;
+    }
+    if (spec.more) { if (!measure) { ctx.fillStyle = "#6b7385"; ctx.fillText(`… ${spec.more} more`, x, y + h); } h += LEG_ROW; }
+  }
+  return {w: Math.ceil(w), h: Math.ceil(h)};
+}
+// a canvas-like recorder for the 2D calls the plot uses, written out as SVG (absolute coordinates, rotated text)
+const MCTX = document.createElement("canvas").getContext("2d");
+class SvgCtx {
+  constructor(w, h) { Object.assign(this, {w, h, out: [], defs: [], stack: [], d: "", nclip: 0, m: [1, 0, 0, 1, 0, 0], clipId: null,
+    fillStyle: "#000", strokeStyle: "#000", lineWidth: 1, font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic"}); }
+  save() { this.stack.push({m: [...this.m], clipId: this.clipId, fillStyle: this.fillStyle, strokeStyle: this.strokeStyle, lineWidth: this.lineWidth, font: this.font, textAlign: this.textAlign, textBaseline: this.textBaseline}); }
+  restore() { const s = this.stack.pop(); if (s) Object.assign(this, s); }
+  _mul(n) { const m = this.m; this.m = [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]]; }
+  translate(x, y) { this._mul([1, 0, 0, 1, x, y]); }
+  rotate(a) { const c = Math.cos(a), s = Math.sin(a); this._mul([c, s, -s, c, 0, 0]); }
+  scale(a, b) { this._mul([a, 0, 0, b, 0, 0]); }
+  _p(x, y) { const m = this.m, r = v => +v.toFixed(2); return [r(m[0] * x + m[2] * y + m[4]), r(m[1] * x + m[3] * y + m[5])]; }
+  _rect(x, y, w, h) { const a = this._p(x, y), b = this._p(x + w, y), c = this._p(x + w, y + h), d = this._p(x, y + h); return `M${a}L${b}L${c}L${d}Z`; }
+  beginPath() { this.d = ""; }
+  moveTo(x, y) { this.d += `M${this._p(x, y)}`; }
+  lineTo(x, y) { this.d += `L${this._p(x, y)}`; }
+  closePath() { this.d += "Z"; }
+  rect(x, y, w, h) { this.d += this._rect(x, y, w, h); }
+  arc() { } setLineDash() { } clearRect() { }
+  static paint(c) {  // "#rrggbbaa" and rgba() as a colour plus an opacity (8-digit hex is not read by every SVG editor)
+    let m = /^#([0-9a-f]{6})([0-9a-f]{2})$/i.exec(c); if (m) return [`#${m[1]}`, +(parseInt(m[2], 16) / 255).toFixed(3)];
+    m = /^rgba\(([^,]+),([^,]+),([^,]+),([^)]+)\)$/.exec(c.replace(/\s/g, "")); if (m) return [`rgb(${m[1]},${m[2]},${m[3]})`, +m[4]];
+    return [c, 1];
+  }
+  _emit(el) { this.out.push(this.clipId ? `<g clip-path="url(#${this.clipId})">${el}</g>` : el); }
+  _fill(d) { const [c, a] = SvgCtx.paint(this.fillStyle); this._emit(`<path d="${d}" fill="${c}"${a < 1 ? ` fill-opacity="${a}"` : ""}/>`); }
+  _stroke(d) { const [c, a] = SvgCtx.paint(this.strokeStyle); this._emit(`<path d="${d}" fill="none" stroke="${c}" stroke-width="${this.lineWidth}"${a < 1 ? ` stroke-opacity="${a}"` : ""}/>`); }
+  fill() { if (this.d) this._fill(this.d); }
+  stroke() { if (this.d) this._stroke(this.d); }
+  fillRect(x, y, w, h) { this._fill(this._rect(x, y, w, h)); }
+  strokeRect(x, y, w, h) { this._stroke(this._rect(x, y, w, h)); }
+  clip() { const id = `clip${++this.nclip}`; this.defs.push(`<clipPath id="${id}"><path d="${this.d}"/></clipPath>`); this.clipId = id; }
+  measureText(t) { MCTX.font = this.font; return MCTX.measureText(t); }
+  fillText(t, x, y) {
+    const f = /^(?:(\d+|bold)\s+)?([\d.]+)px\s+(.+)$/.exec(this.font) || [null, null, 10, "sans-serif"], size = +f[2];
+    // canvas baselines as offsets to the alphabetic one (Arial: em box ascent 0.81, descent 0.19)
+    const dy = {top: 0.81, hanging: 0.71, middle: 0.31, bottom: -0.19, ideographic: -0.19}[this.textBaseline] || 0;
+    const [px, py] = this._p(x, y + dy * size), rot = Math.atan2(this.m[1], this.m[0]) * 180 / Math.PI;
+    const anchor = {center: "middle", right: "end", end: "end"}[this.textAlign] || "start", [c, a] = SvgCtx.paint(this.fillStyle);
+    this._emit(`<text x="${px}" y="${py}" font-family="${esc(f[3])}" font-size="${size}"${f[1] ? ` font-weight="${f[1]}"` : ""} text-anchor="${anchor}" fill="${c}"${a < 1 ? ` fill-opacity="${a}"` : ""}${Math.abs(rot) > 0.01 ? ` transform="rotate(${+rot.toFixed(2)} ${px} ${py})"` : ""}>${esc(t).replace(/ {2}/g, " \u00a0")}</text>`);
+  }
+  image(href, x, y, w, h) { this._emit(`<image x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="none" xlink:href="${href}"/>`); }
+  toString() {
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="${this.w}" height="${this.h}" viewBox="0 0 ${this.w} ${this.h}">\n`
+      + `<defs>${this.defs.join("")}</defs>\n<rect width="${this.w}" height="${this.h}" fill="#ffffff"/>\n${this.out.join("\n")}\n</svg>\n`;
+  }
+}
+const yymmdd = () => { const d = new Date(); return [d.getFullYear() % 100, d.getMonth() + 1, d.getDate()].map(v => String(v).padStart(2, "0")).join(""); };
+// YYMMDD_<title>_<view>[_by-<split>][_<population>].<ext>
+function plotFileName(ext) {
+  const ax = (k, log) => (log ? "log10_" : "") + (colInfo[k] ? colInfo[k].label : k), cx = colInfo[S.x], cy = colInfo[S.y];
+  let v = isSpatial() ? "spatial" : cx && cy && cx.group === "Embedding" && cy.group === "Embedding" && cx.embedding === cy.embedding && cx.variant === cy.variant
+    ? `umap_${cx.embedding}_${cx.variant}` : `${ax(S.x, S.logx)}_vs_${ax(S.y, S.logy)}`;
+  if (PANELS.length > 1) v += "_by-" + (S.split === "pop" ? "population" : S.split.slice(4));
+  if (S.parent && popById(S.parent)) v += "_" + popPath(popById(S.parent), "-");
+  return `${yymmdd()}_${M.title}_${v}.${ext}`;
+}
+const canvasBlob = cv => new Promise((ok, bad) => cv.toBlob(b => b ? ok(b) : bad(new Error("image too large for this browser")), "image/png"));
+const blobURL = b => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(b); });
+// kind: png2 | png4 | png8 | svg; returns the scale used (lower than asked for when the image would get too big)
+async function savePlot(kind) {
+  if (!PANELS.length || !XV || W < 10 || H < 10) throw new Error("nothing plotted");
+  const oldFF = FF, oldPAN = PAN; FF = "Arial,Helvetica,sans-serif";
+  try {
+    const spec = legendSpec(), lg = drawLegend(MCTX, spec, 0, 0, true);
+    const EW = Math.ceil(W + LEG_GAP + lg.w + 14), EH = Math.max(H, MG.t + lg.h + 12), want = kind === "svg" ? 4 : +kind.slice(3);
+    const k = Math.max(1, Math.floor(10 * Math.min(want, Math.sqrt(EXPORT_MAX_PX / (EW * EH)), EXPORT_MAX_SIDE / EW, EXPORT_MAX_SIDE / EH)) / 10);
+    const dots = document.createElement("canvas"), dw = Math.round(W * k), dh = Math.round(H * k);
+    dots.width = dw; dots.height = dh; const dctx = dots.getContext("2d"), img = dctx.createImageData(dw, dh);
+    stampDots(img.data, dw, dh, k, false); dctx.putImageData(img, 0, 0);
+    const views = gatesForView();
+    const draw = ctx => { drawAxes(ctx); PANELS.forEach((_, pi) => drawGates(ctx, pi, views)); drawLegend(ctx, spec, W + LEG_GAP, MG.t); };
+    if (kind === "svg") {
+      const sv = new SvgCtx(EW, EH); sv.image(await blobURL(await canvasBlob(dots)), 0, 0, W, H); draw(sv);
+      download(new Blob([sv.toString()], {type: "image/svg+xml"}), plotFileName("svg"));
+    } else {
+      const cv = document.createElement("canvas"); cv.width = Math.round(EW * k); cv.height = Math.round(EH * k);
+      const ctx = cv.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(dots, 0, 0);
+      ctx.setTransform(k, 0, 0, k, 0, 0); draw(ctx);
+      download(await canvasBlob(cv), plotFileName("png"));
+      cv.width = cv.height = 0;
+    }
+    dots.width = dots.height = 0;
+    return k;
+  } finally { FF = oldFF; PAN = oldPAN; }
 }
 function nearest(mx, my, maxd = 9, ok = null) {
   if (!grid) return -1; const {head, next, gw, gh, GS} = grid; let best = -1, bd = maxd * maxd;
@@ -875,7 +1026,7 @@ function loadGates(g) {
   if (!g || (g.format !== "vollmilch-gates" && g.format !== "cellgate-gates")) { alert("Not a vollmilch gates file"); return false; }
   pops = (g.populations || []).map(p => ({...p, parent: p.parent || null})); return true;
 }
-function download(text, name, type) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name.replace(/[^\w.\-]+/g, "_"); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+function download(data, name, type) { const a = document.createElement("a"); a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], {type})); a.download = name.replace(/[^\w.\-]+/g, "_"); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000); }
 
 // ------------------------------------------------------------------ UI setup
 // the Leiden column whose resolution is closest to 1 ("leiden 1.0 all" / "leiden harmony 1.0 all"), uncorrected first
@@ -951,8 +1102,16 @@ function setupUI() {
   $("ptAlpha").oninput = () => { S.alpha = +$("ptAlpha").value; $("ptAlphaV").textContent = S.alpha; render(); };
   const modes = {mSelect: "select", mRect: "rect", mPoly: "poly"};
   for (const [id, m] of Object.entries(modes)) $(id).onclick = () => { S.mode = m; draft = null; for (const k in modes) $(k).classList.toggle("on", k === id); drawOverlay(); };
-  $("bSave").onclick = () => { const d = new Date(), yymmdd = [d.getFullYear() % 100, d.getMonth() + 1, d.getDate()].map(v => String(v).padStart(2, "0")).join("");
-    download(JSON.stringify(gatesJSON(), null, 1), `${yymmdd}_${M.title}_gates.json`, "application/json"); };
+  $("bSave").onclick = () => download(JSON.stringify(gatesJSON(), null, 1), `${yymmdd()}_${M.title}_gates.json`, "application/json");
+  try { const f = localStorage.getItem("vollmilch:plot-format"); if (f && $("plotFmt").querySelector(`option[value="${f}"]`)) $("plotFmt").value = f; } catch (e) { }
+  $("plotFmt").onchange = () => { try { localStorage.setItem("vollmilch:plot-format", $("plotFmt").value); } catch (e) { } };
+  $("bPlot").onclick = async () => {
+    const b = $("bPlot"), note = $("plotNote"), kind = $("plotFmt").value, want = kind === "svg" ? 4 : +kind.slice(3);
+    b.disabled = true; note.textContent = "saving…"; clearTimeout(note._t);
+    try { const k = await savePlot(kind); note.textContent = k < want ? `saved at ${k}× (image size limit)` : ""; }
+    catch (e) { note.textContent = `could not save the plot: ${e.message}`; console.error(e); }
+    finally { b.disabled = false; note._t = setTimeout(() => { note.textContent = ""; }, 8000); }
+  };
   $("bLoad").onclick = () => $("fLoad").click();
   $("fLoad").onchange = async () => { const f = $("fLoad").files[0]; if (!f) return; try { if (loadGates(JSON.parse(await f.text()))) { S.parent = null; renderCrumbs(); changedGates(); } } catch (e) { alert("Could not read gates: " + e.message); } $("fLoad").value = ""; };
   $("bClasses").onclick = () => { const rows = [["cell_id", "sample", "object_id", "population", "path"]];
