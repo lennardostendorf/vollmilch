@@ -138,6 +138,21 @@ def cmd_inspect(a):
         print(f"table       {cfg['samples_table']}: {len(st)} rows, columns {', '.join(st.columns)}")
         for msg in samples_table_issues(cfg, [r.sample for r in regs]):
             print(f"WARNING: samples table: {msg}")
+    if cfg.get("cell_labels"):
+        from .pipeline import load_cell_labels
+
+        try:
+            lab = load_cell_labels(cfg)
+        except (OSError, ValueError) as e:
+            print(f"WARNING: cell labels: {e}")
+        else:
+            names = {r.sample for r in regs}
+            other = int((~lab["cell_id"].str.rsplit(":", n=1).str[0].isin(names)).sum())
+            print(f"labels      {', '.join(cfg['cell_labels'])}: {len(lab)} cells, columns "
+                  f"{', '.join(c for c in lab.columns if c != 'cell_id')}")
+            if other:
+                print(f"WARNING: cell labels: {other} cell ID(s) name no sample of the config "
+                      f"(e.g. {', '.join(lab.loc[~lab['cell_id'].str.rsplit(':', n=1).str[0].isin(names), 'cell_id'].head(3))})")
 
 
 def set_samples_table(config_path: Path, rel: str) -> None:

@@ -180,7 +180,7 @@ def gate_mask(values: pd.DataFrame, gate: dict, cats: dict | None = None) -> np.
         key = gate["key"]
         if not cats or key not in cats:
             raise KeyError(f"gate category {key!r} not available (embedding missing or re-named? Leiden columns "
-                           "come from `vollmilch embed`)")
+                           "come from `vollmilch embed`, label columns from the config's cell_labels)")
         return np.isin(np.asarray(cats[key]).astype(str), [str(v) for v in gate.get("levels", [])])
     if gate["type"] == "union":
         m = np.zeros(len(values), bool)

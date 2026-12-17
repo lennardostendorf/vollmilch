@@ -25,6 +25,7 @@ def _defaults() -> dict:
     d["source"] = {"type": None, "path": None, "pixel_size_um": None,
                    "channel_name_regex": None, "channel_names": None}
     d["samples_table"] = None
+    d["cell_labels"] = None
     # set from `measures` (a config written by vollmilch init or from the template); hand-written
     # configs without `measures` may still set them one by one, as before
     d["features"].update({"compartments": ["nucleus", "cell"], "stats": ["mean"]})
@@ -244,6 +245,11 @@ def load_config(path: str | Path) -> Config:
         cfg["regions"]["path"] = res(cfg["regions"]["path"])
     if cfg.get("samples_table"):
         cfg["samples_table"] = res(cfg["samples_table"])
+    if cfg.get("cell_labels"):
+        cl = cfg["cell_labels"]
+        if not isinstance(cl, (str, list)) or (isinstance(cl, list) and not all(isinstance(x, str) for x in cl)):
+            raise ValueError("cell_labels must be a CSV file or a list of them")
+        cfg["cell_labels"] = [res(x) for x in ([cl] if isinstance(cl, str) else cl)]
     cfg["output"] = res(cfg["output"])
     cfg["_config_path"] = str(path)
     tr = cfg["transform"]

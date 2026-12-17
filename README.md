@@ -102,6 +102,19 @@ Only the samples these settings define are used. Sample folders that an earlier 
 
 **Experimental design.** `samples_table` (CSV with a `sample` column plus e.g. `patient`, `condition`, `run`) describes the samples. Its columns are colour-by options in the viewer, can be Harmony batch keys (`embedding.batch_key`), and are carried into every export (Seurat metadata, SpatialExperiment colData, SpatialData obs). `vollmilch samples config.yaml --columns condition,patient` writes it next to the config, with one row per sample found and the columns empty, and points the config at it. Run it again after adding images or to add a column: new samples and columns are added, filled-in values stay. `vollmilch inspect` reports samples without a row and empty batch-key cells; `embed` stops on empty batch-key cells.
 
+**Cell labels from other tools.** `cell_labels` (a CSV, or a list of them) brings per-cell annotations back into vollmilch, e.g. cell types annotated in Seurat after `vollmilch to_seurat`. The file has a `cell_id` column with vollmilch's cell IDs (`<sample>:<object id>`, the cell names of the Seurat export) and one column per annotation; text values are fine. Each column becomes a category in the report (colour by it; *Clusters → gates* makes one gate per cell type to gate inside, as with Leiden clusters) and is carried into every export like a `samples_table` column. Cells the file does not list get `NA`, with a warning; so do IDs of cells that no longer exist (segmentation changed). Column names must not clash with the cell table (`sample`, `samples_table` columns, ...) or start with `leiden` or `gate_`. `vollmilch inspect` shows the file and IDs that name no sample of the config. From a Seurat object (cell names unchanged, so not after `merge()` or `RenameCells()` added prefixes):
+
+```r
+write.csv(data.frame(cell_id = colnames(obj), celltype = obj$celltype), "celltypes.csv", row.names = FALSE)
+# several columns: data.frame(cell_id = colnames(obj), obj@meta.data[, c("celltype", "state")])
+```
+
+```yaml
+cell_labels: celltypes.csv          # next to the config
+```
+
+Then `vollmilch report config.yaml` (no new segmentation or embedding needed).
+
 ## Segmentation
 
 | `segmentation.mode` | objects | compartments |
@@ -268,7 +281,7 @@ vollmilch to_seurat config.yaml --gates gates.json   # -> vollmilch_out/seurat/<
 writes a [Seurat](https://satijalab.org/seurat/) object if R with Seurat (v5) is installed, otherwise the files to build one (`Rscript make_seurat.R` in that folder, or `Read10X()` by hand):
 - assay `Protein` (`--assay`): `counts` = raw per-cell intensities, `data` = `asinh(intensity / cofactor)` with vollmilch's cofactors. Values: the main measure (`measures.main`), or `--compartment` / `--stat`.
 - one more assay per further measure (`measures.also`), named like `nucleus_mean` or `cell_median`, with the same `counts` and `data` layers (for `pos`, `data` is the share itself). Cells without a nucleus have 0 in the nucleus assays (`has_nucleus` in the metadata tells them apart); the cofactors are the same as for the main measure. `--main-only` leaves them out.
-- metadata: sample, samples_table columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_harmony_<res>_<embedding>`, or `leiden_<res>_<embedding>` without Harmony), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
+- metadata: sample, samples_table and cell_labels columns, x/y in px and µm, morphology (`nucleus_area_um2`, …), Leiden clusters (`leiden_harmony_<res>_<embedding>`, or `leiden_<res>_<embedding>` without Harmony), and with `--gates` the deepest `population`, its `population_path` and one `gate_<name>` column per gate. Identities: populations, else the last Leiden clustering, else the sample.
 - `obj@misc$cofactors`: the asinh cofactor per marker, a data frame with `feature` (row names, the Seurat feature name), `marker`, `compartment`, `stat` and `cofactor`, e.g. `obj@misc$cofactors["CD3", "cofactor"]`.
 - reductions: every UMAP (`umap_all_harmony`, or `umap_all` without Harmony, …; cells outside a subsampled embedding are `NA`) and `spatial` (x and −y in µm, so `DimPlot(obj, reduction = "spatial")` shows the tissue as in the image).
 
