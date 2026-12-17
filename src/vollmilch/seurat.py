@@ -8,7 +8,7 @@ Seurat is installed, giving <YYMMDD>_seurat.rds (today's date); otherwise it can
       matrix_<measure>.mtx.gz asinh_<measure>.mtx.gz  further measures (measures.also): one assay each
       metadata.csv.gz                                 sample, position, morphology, Leiden (leiden_<res>_<embedding>), populations
       reduction_<name>.csv.gz                         umap_<embedding>[_harmony], spatial (x, -y in um)
-      markers.csv.gz images.csv.gz                    cofactors; source images (see rexport)
+      markers.csv.gz images.csv.gz                    cofactors (also in obj@misc$cofactors); source images (see rexport)
       make_seurat.R  <YYMMDD>_seurat.rds
 """
 from __future__ import annotations
