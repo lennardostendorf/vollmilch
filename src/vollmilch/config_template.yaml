@@ -34,6 +34,13 @@ regions:
 # writes or extends it (one row per sample found).
 # samples_table: samples.csv
 
+# Optional per-cell labels from another tool (e.g. cell types annotated in Seurat): a CSV with a
+# 'cell_id' column (vollmilch's cell IDs, '<sample>:<object id>', the cell names of the Seurat export)
+# plus one column per annotation, text allowed. Each column becomes a category in the report (colour
+# by it, "Clusters -> gates") and is carried into every export. Cells not in the file get NA.
+# A list of files is allowed.
+# cell_labels: celltypes.csv
+
 # ---------------------------------------------------------------- segmentation
 segmentation:
   backend: cellpose             # cellpose (Cellpose-SAM) | watershed (classical fallback, nuclei only)

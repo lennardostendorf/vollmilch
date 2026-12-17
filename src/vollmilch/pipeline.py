@@ -414,6 +414,77 @@ def samples_table_issues(cfg, samples) -> list[str]:
     return out
 
 
+LABEL_NA = "NA"
+
+
+def load_cell_labels(cfg) -> pd.DataFrame | None:
+    """The `cell_labels` files (per-cell annotations from other tools, e.g. Seurat cell types) as one
+    table: cell_id plus one text column per annotation. Several files are joined on cell_id.
+    A first column without a name (R's write.csv row names) is taken as cell_id."""
+    paths = cfg.get("cell_labels") or []
+    if not paths:
+        return None
+    out = None
+    for p in paths:
+        t = pd.read_csv(p, sep=_delimiter(Path(p)), dtype=str, keep_default_na=False)  # not the IDs' colon
+        first = t.columns[0]
+        if "cell_id" not in t.columns and (str(first).strip() in ("", "cell", "cell_name", "barcode")
+                                           or str(first).startswith("Unnamed:")):
+            t = t.rename(columns={first: "cell_id"})
+        if "cell_id" not in t.columns:
+            raise ValueError(f"cell_labels {p}: needs a 'cell_id' column (vollmilch cell IDs, '<sample>:<object id>')")
+        t["cell_id"] = t["cell_id"].str.strip()
+        dup = t["cell_id"][t["cell_id"].duplicated()].unique().tolist()
+        if dup:
+            raise ValueError(f"cell_labels {p}: {len(dup)} cell ID(s) listed more than once, e.g. {', '.join(dup[:3])}")
+        cols = [c for c in t.columns if c != "cell_id"]
+        if not cols:
+            raise ValueError(f"cell_labels {p}: no label columns besides cell_id")
+        for c in cols:
+            if c != c.strip() or not c or ":" in c or c in RESERVED_COLUMNS or c.startswith(("leiden", "gate_")):
+                raise ValueError(f"cell_labels {p}: {c!r} cannot be a column name (empty, with ':' or used by vollmilch: "
+                                 f"{', '.join(sorted(RESERVED_COLUMNS))}, leiden*, gate_*); rename it")
+            if out is not None and c in out.columns:
+                raise ValueError(f"cell_labels: column {c!r} is in more than one file")
+        t[cols] = t[cols].apply(lambda s: s.str.strip()).replace("", LABEL_NA)
+        out = t if out is None else out.merge(t, on="cell_id", how="outer")
+    return out.fillna(LABEL_NA)
+
+
+def merge_cell_labels(cfg, df: pd.DataFrame, labels: pd.DataFrame | None = None) -> pd.DataFrame:
+    """df plus the cell_labels columns (text; 'NA' for cells the files do not list), with warnings
+    for cells without a label and labels for cells that do not exist."""
+    labels = load_cell_labels(cfg) if labels is None else labels
+    if labels is None:
+        return df
+    clash = [c for c in labels.columns if c != "cell_id" and c in df.columns]
+    if clash:
+        raise ValueError(f"cell_labels: column(s) {', '.join(clash)} already in the cell table (samples_table or "
+                         "features); rename them in the labels file")
+    ids = set(df["cell_id"])
+    shown = set(df["sample"].astype(str))
+    lab_ids = labels["cell_id"]
+    hit = lab_ids.isin(ids)
+    n_hit = int(hit.sum())
+    if n_hit == 0:
+        raise ValueError(f"cell_labels: none of the {len(labels)} cell IDs (e.g. {', '.join(lab_ids.head(3))}) is a "
+                         f"vollmilch cell (e.g. {', '.join(df['cell_id'].head(3))}). Use the cell names of vollmilch's "
+                         "Seurat export, without prefixes added by merge() or RenameCells()")
+    # rows of samples that are loaded (export --samples loads fewer) but name no cell of them
+    smp = lab_ids.str.rsplit(":", n=1).str[0]
+    stray = lab_ids[~hit & smp.isin(shown)]
+    if len(stray):
+        log.warning("cell_labels: %d cell ID(s) do not exist (segmentation changed since the labels were made?), "
+                    "e.g. %s", len(stray), ", ".join(stray.head(3)))
+    n_miss = len(df) - int(df["cell_id"].isin(set(lab_ids)).sum())
+    if n_miss:
+        log.warning("cell_labels: %d of %d cells have no label (%s)", n_miss, len(df), LABEL_NA)
+    out = df.merge(labels[hit], on="cell_id", how="left")
+    cols = [c for c in labels.columns if c != "cell_id"]
+    out[cols] = out[cols].fillna(LABEL_NA)
+    return out
+
+
 def load_cells(cfg, samples=None) -> pd.DataFrame:
     names = samples or completed_samples(cfg)
     if not names:
@@ -426,7 +497,7 @@ def load_cells(cfg, samples=None) -> pd.DataFrame:
         if missing:
             log.warning("samples missing from samples_table: %s", sorted(missing))
         df = df.merge(st[["sample", *extra]], on="sample", how="left")
-    return df
+    return merge_cell_labels(cfg, df)
 
 
 def sample_meta(cfg, sample) -> dict:
