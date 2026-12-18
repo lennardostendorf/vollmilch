@@ -415,14 +415,44 @@ def samples_table_issues(cfg, samples) -> list[str]:
 
 
 LABEL_NA = "NA"
+LABELS_FILE = "cell_labels.parquet"
+
+
+def write_cell_labels(cfg, labels: pd.DataFrame | None) -> None:
+    """Keep `<output>/cell_labels.parquet` in step with the config's cell_labels, for other tools
+    (quattropak --vollmilch): the merged labels, with the source files and their modification times
+    in the Parquet metadata (key "vollmilch.cell_labels") so a reader can tell when a CSV changed since.
+    Without cell_labels the file is removed."""
+    if getattr(cfg, "out", None) is None:
+        return
+    out = Path(cfg.out)
+    path = out / LABELS_FILE
+    if labels is None:
+        if path.exists():
+            path.unlink()
+        return
+    if not out.is_dir():
+        return
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    sources = [{"path": str(Path(p).resolve()), "mtime": Path(p).stat().st_mtime} for p in cfg.get("cell_labels") or []]
+    t = pa.Table.from_pandas(labels, preserve_index=False)
+    t = t.replace_schema_metadata({**(t.schema.metadata or {}),
+                                   b"vollmilch.cell_labels": json.dumps({"sources": sources}).encode()})
+    tmp = path.with_name(f".{LABELS_FILE}.tmp")
+    pq.write_table(t, tmp)
+    tmp.replace(path)   # readers never see a half-written file
 
 
 def load_cell_labels(cfg) -> pd.DataFrame | None:
     """The `cell_labels` files (per-cell annotations from other tools, e.g. Seurat cell types) as one
     table: cell_id plus one text column per annotation. Several files are joined on cell_id.
-    A first column without a name (R's write.csv row names) is taken as cell_id."""
+    A first column without a name (R's write.csv row names) is taken as cell_id.
+    Also writes them to `<output>/cell_labels.parquet` for quattropak (see write_cell_labels)."""
     paths = cfg.get("cell_labels") or []
     if not paths:
+        write_cell_labels(cfg, None)
         return None
     out = None
     for p in paths:
@@ -448,7 +478,9 @@ def load_cell_labels(cfg) -> pd.DataFrame | None:
                 raise ValueError(f"cell_labels: column {c!r} is in more than one file")
         t[cols] = t[cols].apply(lambda s: s.str.strip()).replace("", LABEL_NA)
         out = t if out is None else out.merge(t, on="cell_id", how="outer")
-    return out.fillna(LABEL_NA)
+    out = out.fillna(LABEL_NA)
+    write_cell_labels(cfg, out)
+    return out
 
 
 def merge_cell_labels(cfg, df: pd.DataFrame, labels: pd.DataFrame | None = None) -> pd.DataFrame:

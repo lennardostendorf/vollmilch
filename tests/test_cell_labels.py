@@ -131,3 +131,26 @@ def test_inspect_shows_labels(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "celltypes.csv: 2 cells, columns celltype" in out
     assert "WARNING: cell labels: 1 cell ID(s) name no sample of the config (e.g. Other:2)" in out
+
+
+def test_labels_written_to_output_for_quattropak(tmp_path):
+    """load_cell_labels keeps out/cell_labels.parquet in step: the merged labels plus their source files
+    and modification times; removed again when the config has no cell_labels."""
+    import pyarrow.parquet as pq
+
+    cfgp = _project(tmp_path)
+    _celltypes(tmp_path / "celltypes.csv", ["A:1", "A:2", "B:3"], ["T cell", "", "B cell"])
+    cfg = load_config(cfgp)
+    load_cells(cfg)
+    f = tmp_path / "out" / "cell_labels.parquet"
+    t = pd.read_parquet(f)
+    assert t.columns.tolist() == ["cell_id", "celltype"]
+    assert dict(zip(t["cell_id"], t["celltype"])) == {"A:1": "T cell", "A:2": "NA", "B:3": "B cell"}
+    meta = json.loads(pq.read_schema(f).metadata[b"vollmilch.cell_labels"])
+    src = (tmp_path / "celltypes.csv").resolve()
+    assert meta["sources"] == [{"path": str(src), "mtime": src.stat().st_mtime}]
+    assert not list((tmp_path / "out").glob(".*.tmp"))
+
+    cfgp.write_text(cfgp.read_text().replace("cell_labels: celltypes.csv\n", ""))
+    load_cells(load_config(cfgp))
+    assert not f.exists()
