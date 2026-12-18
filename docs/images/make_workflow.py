@@ -1,4 +1,4 @@
-"""Vollmilch workflow diagram (SVG). python make_workflow.py docs/
+"""Vollmilch workflow diagram (SVG). python make_workflow.py docs/images/
 
 The PNG is a 2x screenshot of the SVG, e.g.
 google-chrome --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=1840,400 \
