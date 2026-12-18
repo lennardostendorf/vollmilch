@@ -354,7 +354,8 @@ def cmd_run(a):
     print(build_report(cfg))
 
 
-def main(argv=None):
+def build_parser():
+    """The command-line parser (docs/make_commands.py writes docs/commands.md from it)."""
     p = argparse.ArgumentParser("vollmilch", description="Multiplex histology: segmentation, features, HTML gating, QuPath export")
     p.add_argument("--version", action="version", version=f"vollmilch {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -369,12 +370,12 @@ def main(argv=None):
 
     s = add("init", cmd_init, "write config.yaml: asks for the image and lets you pick channels (--mute: plain template)",
             config=False)
-    s.add_argument("-o", "--output", default="config.yaml")
+    s.add_argument("-o", "--output", default="config.yaml", help="config file to write")
     s.add_argument("--mute", action="store_true",
                    help="no questions: write the commented template to edit by hand")
     s.add_argument("--type", choices=["qptiff", "png_folder", "ome_tiff", "ome_zarr"],
                    help="image source (default: detected from the image; with --mute qptiff)")
-    s.add_argument("--force", action="store_true")
+    s.add_argument("--force", action="store_true", help="overwrite an existing config")
 
     s = add("inspect", cmd_inspect, "show channels, pixel size and samples; check the config")
     s.add_argument("--area", action="store_true", help="also compute region areas")
@@ -420,19 +421,21 @@ def main(argv=None):
                                          "one leiden_<res> column each")
     s.add_argument("--measure", help="measure to embed, e.g. 'nucleus mean' (must be extracted, e.g. one of "
                                      "measures.also; default: measures.main)")
-    s.add_argument("--no-harmony", action="store_true")
+    s.add_argument("--no-harmony", action="store_true", help="no Harmony batch correction: uncorrected UMAP and Leiden")
     s.add_argument("--report", action="store_true", help="rebuild the report afterwards")
 
     s = add("report", cmd_report, "build the HTML gating viewer")
     s.add_argument("-o", "--output", help="HTML path (default: <output>/report.html)")
     s.add_argument("--gates", help="embed these gates as the report's starting gates")
-    s.add_argument("--title")
+    s.add_argument("--title", help="report title (default: report.title or project in the config)")
 
     s = add("export", cmd_export, "apply gates to all cells; write QuPath GeoJSON and class tables")
     s.add_argument("gates", help="gates JSON saved from the viewer")
-    s.add_argument("--samples")
+    s.add_argument("--samples", help="comma-separated sample names (default: all)")
     s.add_argument("--only", help="write only cells of this population to the GeoJSON")
-    s.add_argument("--measurements", choices=["none", "markers", "all"], default="markers")
+    s.add_argument("--measurements", choices=["none", "markers", "all"], default="markers",
+                   help="QuPath measurements per cell: none, markers (raw marker values and spot features) or all "
+                        "(also shape features)")
     s.add_argument("--full-path", action="store_true", help="QuPath class = 'Parent: Child' (derived classes)")
     s.add_argument("--no-geometry", action="store_true", help="only the CSV tables")
     s.add_argument("--spots", action="store_true", help="also write the detected spots: <image>_spots.geojson")
@@ -443,7 +446,7 @@ def main(argv=None):
     s.add_argument("--compartment", help="main measure's compartment (default: measures.main)")
     s.add_argument("--stat", help="main measure's stat (default: measures.main; must be extracted)")
     s.add_argument("--assay", default="Protein", help="Seurat assay name")
-    s.add_argument("--samples")
+    s.add_argument("--samples", help="comma-separated sample names (default: all)")
     s.add_argument("--no-rds", action="store_true", help="only write the files, do not run R")
     s.add_argument("--main-only", action="store_true", help="only the main measure, not measures.also")
     s.add_argument("-o", "--output", help="output folder (default: <output>/seurat)")
@@ -453,7 +456,7 @@ def main(argv=None):
     s.add_argument("--gates", help="gates JSON: adds population, population_path and gate_<name> to colData")
     s.add_argument("--compartment", help="main measure's compartment (default: measures.main)")
     s.add_argument("--stat", help="main measure's stat (default: measures.main; must be extracted)")
-    s.add_argument("--samples")
+    s.add_argument("--samples", help="comma-separated sample names (default: all)")
     s.add_argument("--no-rds", action="store_true", help="only write the files, do not run R")
     s.add_argument("--main-only", action="store_true", help="only the main measure, not measures.also")
     s.add_argument("-o", "--output", help="output folder (default: <output>/spe)")
@@ -466,16 +469,19 @@ def main(argv=None):
                         "crops: copy each sample's bounding box; full: copy whole images as pyramids; none")
     s.add_argument("--compartment", help="main measure's compartment (default: measures.main)")
     s.add_argument("--stat", help="main measure's stat (default: measures.main; must be extracted)")
-    s.add_argument("--samples")
+    s.add_argument("--samples", help="comma-separated sample names (default: all)")
     s.add_argument("--overwrite", action="store_true", help="replace an existing store")
     s.add_argument("--main-only", action="store_true", help="only the main measure, not measures.also")
     s.add_argument("-o", "--output", help="store path (default: <output>/<YYMMDD>_spatialdata.zarr)")
 
     s = add("run", cmd_run, "segment + extract + embed + report")
-    s.add_argument("--force", action="store_true")
-    s.add_argument("--no-embed", action="store_true")
+    s.add_argument("--force", action="store_true", help="redo segmented and extracted samples")
+    s.add_argument("--no-embed", action="store_true", help="skip the embedding")
+    return p
 
-    a = p.parse_args(argv)
+
+def main(argv=None):
+    a = build_parser().parse_args(argv)
     lg = logging.getLogger("vollmilch")
     lg.propagate = False
     if not lg.handlers:
