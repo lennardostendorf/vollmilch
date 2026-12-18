@@ -1,4 +1,4 @@
-"""Apply a gates JSON to all cells and write QuPath GeoJSON + class tables."""
+"""Apply a gates JSON to all cells: QuPath GeoJSON (to_qupath) and class tables (to_csv)."""
 from __future__ import annotations
 
 import json
@@ -98,21 +98,22 @@ def export_spots(cfg, df, keep, out_dir, radius_px=2.0):
             log.info("%s: %d spots -> %s", image, len(feats), path)
 
 
-def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers", full_path=False,
-                 out_dir=None, geometry=True, spots=False):
+def _gated(cfg, gates_path, samples, out_dir):
+    """Cells of the samples with the gates applied, and the output folder (made)."""
     gates = load_gates(gates_path)
     df = load_cells(cfg, samples)
-    embs = load_embeddings(cfg)
-    _, _, member, pops, best = apply_gates(cfg, df, gates, embs)
+    _, _, member, pops, best = apply_gates(cfg, df, gates, load_embeddings(cfg))
     out_dir = Path(out_dir) if out_dir else cfg.out / "export" / Path(gates_path).stem
     out_dir.mkdir(parents=True, exist_ok=True)
+    return df, member, pops, best, out_dir
 
-    sep = ": " if full_path else "/"
+
+def to_csv(cfg, gates_path, samples=None, out_dir=None):
+    """classes.csv (one row per cell: ids, position, population, path, gate flags) and
+    population_counts.csv (per sample and population). Returns the output folder."""
+    df, member, pops, best, out_dir = _gated(cfg, gates_path, samples, out_dir)
     names = np.array([""] + [p["name"] for p in pops], dtype=object)
     paths = np.array([""] + [population_path(pops, i) for i in range(len(pops))], dtype=object)
-    qnames = np.array([""] + [population_path(pops, i, ": ") if full_path else p["name"] for i, p in enumerate(pops)], dtype=object)
-    colors = [None] + [_rgb(p.get("color", "#888888")) for p in pops]
-
     cls = pd.DataFrame({"cell_id": df["cell_id"], "sample": df["sample"], "image": df["image"], "object_id": df["object_id"],
                         "x_px": df["x_px"].round(2), "y_px": df["y_px"].round(2),
                         "population": names[best + 1], "path": paths[best + 1]})
@@ -131,8 +132,17 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
                          "sample_total": tot, "pct_total": round(100 * n / tot, 3) if tot else np.nan})
     pd.DataFrame(rows).to_csv(out_dir / "population_counts.csv", index=False)
     log.info("classes for %d cells written to %s", len(cls), out_dir)
-    if not geometry:
-        return out_dir
+    return out_dir
+
+
+def to_qupath(cfg, gates_path, samples=None, only=None, measurements="markers", full_path=False,
+              out_dir=None, spots=False):
+    """<image>_cells.geojson: every cell as a QuPath object, classified by its deepest population, with
+    measurements and Gate: <name> 0/1 columns; with spots=True also <image>_spots.geojson. Returns the
+    output folder."""
+    df, member, pops, best, out_dir = _gated(cfg, gates_path, samples, out_dir)
+    qnames = np.array([""] + [population_path(pops, i, ": ") if full_path else p["name"] for i, p in enumerate(pops)], dtype=object)
+    colors = [None] + [_rgb(p.get("color", "#888888")) for p in pops]
 
     keep = np.ones(len(df), bool)
     if only:
@@ -152,7 +162,7 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
                       if c.startswith("spots:") and c.count(":") == 2]
     if measurements == "all":
         meas_cols += [(c, c.replace(":", ": ")) for c in df.columns if c.startswith(("nucleus:", "cell:")) and c.count(":") == 1]
-    gate_cols = [(f"gate:{p['name']}", f"Gate: {p['name']}") for p in pops]
+    gate_flags = [(f"Gate: {p['name']}", member[p["id"]].astype(np.uint8)) for p in pops]
 
     mode = cfg["segmentation"]["mode"]
     for image, gidx in df.groupby("image").indices.items():
@@ -176,7 +186,7 @@ def export_gates(cfg, gates_path, samples=None, only=None, measurements="markers
                 sidx = np.flatnonzero((df["sample"].to_numpy() == s) & keep)
                 oids = df["object_id"].to_numpy()[sidx]
                 meas = {q: df[c].to_numpy()[sidx] for c, q in meas_cols}
-                gmeas = {q: cls[c].to_numpy()[sidx] for c, q in gate_cols}
+                gmeas = {q: v[sidx] for q, v in gate_flags}
                 bsel = best[sidx]
                 for k, oid in enumerate(oids):
                     ring = cell_c.get(int(oid))

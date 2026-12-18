@@ -169,7 +169,7 @@ def test_tissue_channels_default(tmp_path):
 
 
 def test_grid_pipeline_report_export(tmp_path):
-    from vollmilch.export import export_gates
+    from vollmilch.export import to_qupath
     from vollmilch.pipeline import load_cells, run_segmentation, sample_meta
     from vollmilch.report import build_report
 
@@ -210,7 +210,7 @@ def test_grid_pipeline_report_export(tmp_path):
     # QuPath: squares are tiles with the square's outer edges
     g = tmp_path / "g.json"
     g.write_text(json.dumps({"format": "vollmilch-gates", "populations": []}))
-    exp = export_gates(cfg, g)
+    exp = to_qupath(cfg, g)
     feats = json.loads((exp / "slide_cells.geojson").read_text())["features"]
     assert len(feats) == len(df) and all(f["properties"]["objectType"] == "tile" for f in feats)
     full = [f for f in feats if len(f["geometry"]["coordinates"][0]) == 5]

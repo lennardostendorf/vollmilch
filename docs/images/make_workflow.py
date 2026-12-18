@@ -28,8 +28,8 @@ STAGES = [
          lines=["asinh cofactors", "UMAP · Leiden", "Harmony integration"]),
     dict(title="Report & gate", cmd="vollmilch report", color="#c2832b", tint="#fbf4ea",
          lines=["Interactive HTML report"]),
-    dict(title="Export", cmd="vollmilch export · to_*", color="#4f8a3c", tint="#eff7ec",
-         lines=["Populations to QuPath", "Seurat (R)", "SpatialExperiment (R)", "SpatialData (Python)"]),
+    dict(title="Export", cmd="vollmilch to_*", color="#4f8a3c", tint="#eff7ec",
+         lines=["QuPath · CSV tables", "Seurat (R)", "SpatialExperiment (R)", "SpatialData (Python)"]),
 ]
 # labels on the arrows between stages
 ARROWS = ["config.yaml", "masks", "cells", "UMAP", "gates.json"]

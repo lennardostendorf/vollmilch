@@ -114,9 +114,9 @@ def test_noise_threshold_degenerate():
 
 def test_pipeline_report_export(tmp_path, scene):
     """segment -> cells.parquet spot columns, spots.parquet, summary, QC, thumbnails with spot rings;
-    report shows a 'Spots: FISH' group; export applies a gate on spot count and writes spots GeoJSON."""
+    report shows a 'Spots: FISH' group; to_csv/to_qupath apply a gate on spot count and writes spots GeoJSON."""
     from vollmilch.config import load_config
-    from vollmilch.export import export_gates
+    from vollmilch.export import to_csv, to_qupath
     from vollmilch.pipeline import load_cells, run_segmentation
     from vollmilch.report import build_report
 
@@ -159,13 +159,25 @@ def test_pipeline_report_export(tmp_path, scene):
          "type": "rect", "x0": 0.5, "x1": None, "y0": None, "y1": None, "color": "#ff8800"}]}
     gp = tmp_path / "g.json"
     gp.write_text(json.dumps(gates))
-    out = export_gates(cfg, gp, spots=True)
+    out = to_qupath(cfg, gp, spots=True)
+    assert to_csv(cfg, gp) == out
     cls = pd.read_csv(out / "classes.csv")
     assert (cls["population"] == "FISH+").sum() == (df["spots:FISH:count"] >= 1).sum()
     geo = json.loads((out / "img_spots.geojson").read_text())
     assert len(geo["features"]) == len(sp)
     cells = json.loads((out / "img_cells.geojson").read_text())
     assert "FISH spots: count" in cells["features"][0]["properties"]["measurements"]
+    # the same from the command line; `vollmilch export` is gone (now to_qupath + to_csv)
+    from vollmilch.cli import main
+
+    cli = tmp_path / "cli"
+    main(["to_qupath", str(tmp_path / "config.yaml"), str(gp), "--spots", "-o", str(cli)])
+    main(["to_csv", str(tmp_path / "config.yaml"), str(gp), "-o", str(cli)])
+    assert sorted(f.name for f in cli.iterdir()) == sorted(f.name for f in out.iterdir())
+    for f in cli.iterdir():
+        assert f.read_bytes() == (out / f.name).read_bytes(), f.name
+    with pytest.raises(SystemExit):
+        main(["export", str(tmp_path / "config.yaml"), str(gp)])
 
     # spots switched off: a rerun removes the spot table and columns
     (tmp_path / "config.yaml").write_text((tmp_path / "config.yaml").read_text().replace("spots: {channels: [FISH]}\n", ""))

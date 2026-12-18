@@ -226,7 +226,7 @@ def test_single_image_missing_geojson_raises(tmp_path):
 
 # ---------------------------------------------------------------------------- end to end
 def test_two_slides_segment_and_export(tmp_path):
-    from vollmilch.export import export_gates
+    from vollmilch.export import to_qupath
     from vollmilch.pipeline import load_cells, run_segmentation
 
     d = tmp_path / "slides"
@@ -245,7 +245,7 @@ def test_two_slides_segment_and_export(tmp_path):
     assert meta["image_path"] == str(d / "slideB.qptiff")
     gates = {"format": "vollmilch-gates", "populations": []}
     (tmp_path / "g.json").write_text(json.dumps(gates))
-    out = export_gates(cfg, tmp_path / "g.json")
+    out = to_qupath(cfg, tmp_path / "g.json")
     for im in ("slideA", "slideB"):
         cells = json.loads((out / f"{im}_cells.geojson").read_text())["features"]
         assert len(cells) == (df["image"] == im).sum()

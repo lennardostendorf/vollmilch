@@ -26,7 +26,7 @@ segmentation:
 - Markers are measured over each square's pixels inside the region (`<marker>:cell:<stat>`); nucleus and cytoplasm compartments, shape features and the nuclear texture are dropped. Each square gets `grid_row` and `grid_col` (in the image's grid), `cell:area_um2` (inside the region), `cell:region_fraction` and `cell:tissue_fraction`. In the viewer, these columns form the *Square* group, so you can gate on `tissue_fraction`.
 - Spots are counted per square (`spots.assign` is set to `cell`).
 - Thumbnails show the square with a margin. When that is wider than 80 px, they are binned down (e.g. 2 × 2 for 128 px squares), so the report stays small.
-- `vollmilch export` writes the squares as QuPath *tile* objects with exact square outlines.
+- `vollmilch to_qupath` writes the squares as QuPath *tile* objects with exact square outlines.
 - Cellpose is not needed, nor is the `segment` extra. On a 2,000 × 2,000 px, 33-channel MELC field, `vollmilch run` took 7 s for 858 squares of 64 px.
 
 [`vollmilch pixels`](pixels.md) is the per-pixel counterpart: it clusters single pixels rather than squares.

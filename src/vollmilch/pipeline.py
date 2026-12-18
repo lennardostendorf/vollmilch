@@ -502,7 +502,7 @@ def merge_cell_labels(cfg, df: pd.DataFrame, labels: pd.DataFrame | None = None)
         raise ValueError(f"cell_labels: none of the {len(labels)} cell IDs (e.g. {', '.join(lab_ids.head(3))}) is a "
                          f"vollmilch cell (e.g. {', '.join(df['cell_id'].head(3))}). Use the cell names of vollmilch's "
                          "Seurat export, without prefixes added by merge() or RenameCells()")
-    # rows of samples that are loaded (export --samples loads fewer) but name no cell of them
+    # rows of samples that are loaded (--samples loads fewer) but name no cell of them
     smp = lab_ids.str.rsplit(":", n=1).str[0]
     stray = lab_ids[~hit & smp.isin(shown)]
     if len(stray):

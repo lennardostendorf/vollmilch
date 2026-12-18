@@ -9,7 +9,7 @@ from pathlib import Path
 PAGES = {  # command -> page that explains it
     "init": "setup.md", "inspect": "setup.md", "samples": "inputs.md#experimental-design-samplescsv",
     "segment": "segmentation.md", "extract": "features.md", "cofactors": "cofactors.md", "pixels": "pixels.md",
-    "embed": "embedding.md", "report": "viewer.md", "export": "qupath.md", "to_seurat": "exports.md#to-seurat",
+    "embed": "embedding.md", "report": "viewer.md", "to_qupath": "qupath.md", "to_csv": "qupath.md", "to_seurat": "exports.md#to-seurat",
     "to_spe": "exports.md#to-spatialexperiment", "to_spatialdata": "exports.md#to-spatialdata",
     "run": "../README.md#quick-start",
 }
