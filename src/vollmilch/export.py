@@ -42,10 +42,30 @@ def _contours(lab: np.ndarray, offset_xy, boxes=False):
             h, w = sub.shape
             ring = [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]]
         else:
-            ring = (c + (x0 + 0.5, y0 + 0.5)).round(2).tolist()
+            ring = _valid_ring((c + (x0 + 0.5, y0 + 0.5)).round(2).tolist(), sub.shape, (x0, y0))
         ring.append(ring[0])
         out[oid] = ring
     return out
+
+
+def _valid_ring(ring, shape_hw, xy0):
+    """The outline as a ring that does not cross itself. Pixel-centre contours of objects with parts
+    1 px wide (a spur, a thin bridge) run out and back along the same pixels; QuPath refuses a whole
+    GeoJSON with one such outline ("Reduction failed, possible invalid input"). Those parts are dropped
+    (largest piece kept); an object with no area left gets its bounding box."""
+    from shapely.geometry import Polygon
+    from shapely.validation import make_valid
+
+    poly = Polygon(ring)
+    if poly.is_valid:
+        return ring
+    fixed = make_valid(poly).buffer(0)
+    parts = [p for p in getattr(fixed, "geoms", [fixed]) if p.geom_type == "Polygon" and p.area > 0]
+    if not parts:
+        (h, w), (x0, y0) = shape_hw, xy0
+        return [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]]
+    best = max(parts, key=lambda p: p.area)
+    return [[round(x, 2), round(y, 2)] for x, y in best.exterior.coords[:-1]]
 
 
 def export_spots(cfg, df, keep, out_dir, radius_px=2.0):
