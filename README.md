@@ -6,7 +6,7 @@ Segmentation, per-cell features and interactive gating for multiplex histology, 
 
 ![Vollmilch workflow](docs/images/vollmilch_workflow.png)
 
-The report is a single HTML file with no server and no internet connection needed, so it can be emailed or put on a shared drive. Gates are kept in the browser and saved as a small JSON file that anyone can load into the same report or apply with `vollmilch export`.
+The report is a single HTML file with no server and no internet connection needed, so it can be emailed or put on a shared drive. Gates are kept in the browser and saved as a small JSON file that anyone can load into the same report or apply to all cells with `vollmilch to_qupath` and `vollmilch to_csv`.
 
 **Status: beta.** Please report problems and suggestions as [GitHub issues](https://github.com/lennardostendorf/vollmilch/issues).
 
@@ -49,10 +49,11 @@ vollmilch cofactors config.yaml                 # optional: tune asinh cofactors
 vollmilch embed config.yaml
 vollmilch report config.yaml                    # -> vollmilch_out/report.html
 # gate in the browser, click "Save gates"
-vollmilch export config.yaml 261214_report_gates.json  # -> vollmilch_out/export/261214_report_gates/
+vollmilch to_qupath config.yaml 261214_report_gates.json  # QuPath GeoJSON -> vollmilch_out/export/261214_report_gates/
+vollmilch to_csv config.yaml 261214_report_gates.json     # classes.csv, population_counts.csv -> same folder
 ```
 
-`vollmilch run config.yaml` does segment + extract + embed + report in one go. `segment` only makes the masks (check `vollmilch_out/qc/` before going on); `extract` measures the cells from them. Changing `features`, `thumbnails` or `spots` needs only `vollmilch extract` (or `vollmilch run`) again: samples whose settings changed are redone, and so are samples whose stored thumbnails have other channels than `thumbnails.channels`; `--force` redoes all. `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spe config.yaml` to a SpatialExperiment, `vollmilch to_spatialdata config.yaml` to SpatialData ([Exports](docs/exports.md)), and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see [Pixel clusters](docs/pixels.md)). `segmentation.mode: grid` analyses squares of tissue instead of cells (see [Segmentation](docs/segmentation.md#squares-instead-of-cells-mode-grid)).
+`vollmilch run config.yaml` does segment + extract + embed + report in one go. `segment` only makes the masks (check `vollmilch_out/qc/` before going on); `extract` measures the cells from them. Changing `features`, `thumbnails` or `spots` needs only `vollmilch extract` (or `vollmilch run`) again: samples whose settings changed are redone, and so are samples whose stored thumbnails have other channels than `thumbnails.channels`; `--force` redoes all. `vollmilch to_qupath` and `vollmilch to_csv` send the gated cells to QuPath and to CSV tables ([Back to QuPath](docs/qupath.md)), `vollmilch to_seurat config.yaml` exports the cells to Seurat, `vollmilch to_spe config.yaml` to a SpatialExperiment, `vollmilch to_spatialdata config.yaml` to SpatialData ([Exports](docs/exports.md)), and `vollmilch pixels config.yaml` clusters pixels instead of cells, without segmentation (see [Pixel clusters](docs/pixels.md)). `segmentation.mode: grid` analyses squares of tissue instead of cells (see [Segmentation](docs/segmentation.md#squares-instead-of-cells-mode-grid)).
 
 To try it without your own data, on a synthetic slide with two biopsies (the report ends up in `demo_out/report.html`):
 
@@ -75,7 +76,7 @@ Each step has its own page in [docs/](docs/index.md), in the order of the pipeli
 | [Cofactors](docs/cofactors.md) | asinh cofactors per marker and the ridge-plot viewer to choose them |
 | [Embedding](docs/embedding.md) | UMAP, Harmony, Leiden resolutions, re-embedding a gated population |
 | [Viewer](docs/viewer.md) | the HTML report: plots, split views, gates, cell thumbnails, Save plot |
-| [Back to QuPath](docs/qupath.md) | `vollmilch export`: gated cells as QuPath objects and class tables |
+| [Back to QuPath](docs/qupath.md) | `vollmilch to_qupath` and `to_csv`: gated cells as QuPath objects and class tables |
 | [Pixel clusters](docs/pixels.md) | clustering pixels instead of cells, without segmentation |
 | [Exports](docs/exports.md) | Seurat, SpatialExperiment and SpatialData |
 | [Output layout](docs/output.md) | what is in `vollmilch_out/`, and `open_project` for Python |

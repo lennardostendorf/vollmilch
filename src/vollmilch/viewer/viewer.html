@@ -95,7 +95,7 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
 <header>
   <span id="logo" title="Vollmilch">__LOGO_SVG__</span><h1 id="title"></h1><span class="meta" id="hmeta"></span>
   <span class="sp"></span>
-  <button id="bSave" title="Download the gates as JSON (use with: vollmilch export)">Save gates</button>
+  <button id="bSave" title="Download the gates as JSON (use with: vollmilch to_qupath / to_csv)">Save gates</button>
   <button id="bLoad" title="Load a gates JSON">Load gates</button>
   <input type="file" id="fLoad" accept=".json,application/json" style="display:none">
   <button id="bClasses" title="CSV of the population of every cell loaded in this viewer">Classes CSV</button>
@@ -161,11 +161,11 @@ th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
   <p><b>Gating.</b> Choose X and Y, pick <i>Rectangle gate</i> or <i>Polygon gate</i>, and draw. A new gate is a child of the population currently shown (breadcrumb, top right). Click a population on the right to show its cells and gate further inside it. Rectangle edges dragged onto the plot border are open-ended.</p>
   <p>Gates on UMAP axes work, but only cells that were part of the embedding have UMAP coordinates.</p>
   <p><b>Split by.</b> <i>split by</i> (Plot) draws one plot per sample, condition, Leiden cluster, population, …: two side by side, the rest below (scroll the plot area; at most 24). Marker and UMAP axes share one range so the plots compare directly; in <i>Spatial</i> each plot fits its own cells. A gate drawn in any of the plots is an ordinary gate on all cells; its label shows the count in each plot. A box selects the cells of that plot only.</p>
-  <p><b>Cluster gates.</b> <i>Clusters → gates</i> (Populations) adds one gate per Leiden cluster (or other group) inside the population shown; gate inside them as in any population. Rename a population to the name of another one with the same parent to merge them: clusters become one gate with both clusters, drawn gates (also on different axes) one population that holds the cells of either. Running <span class="kbd">vollmilch embed</span> again renumbers clusters; <span class="kbd">vollmilch export</span> warns when gates were made on older clusters.</p>
+  <p><b>Cluster gates.</b> <i>Clusters → gates</i> (Populations) adds one gate per Leiden cluster (or other group) inside the population shown; gate inside them as in any population. Rename a population to the name of another one with the same parent to merge them: clusters become one gate with both clusters, drawn gates (also on different axes) one population that holds the cells of either. Running <span class="kbd">vollmilch embed</span> again renumbers clusters; <span class="kbd">vollmilch to_qupath</span> and <span class="kbd">to_csv</span> warn when gates were made on older clusters.</p>
   <p><b>Cells.</b> In <i>Select</i> mode click a point to inspect it or drag a box to show the cells in it (only cells with stored thumbnails can be shown). Click a tile to highlight that cell in the plot.</p>
   <p><b>Thumbnails.</b> Only the nuclear channel is shown at first. Switch channels on/off, choose colours and set the black (left) and white (right) points. Outlines show the nucleus and the cell of the centred object.</p>
   <p><b>Saving.</b> Gates are stored in this browser automatically. <i>Save gates</i> downloads a JSON that you can share, load into another copy of this report, or apply to <i>all</i> cells and send to QuPath:</p>
-  <p><span class="kbd">vollmilch export config.yaml gates.json</span></p>
+  <p><span class="kbd">vollmilch to_qupath config.yaml gates.json</span> (QuPath objects)<br><span class="kbd">vollmilch to_csv config.yaml gates.json</span> (class tables)</p>
   <p><b>Save plot</b> (above the plot) downloads the plot as shown, with a colour legend on its right and the gates of the population shown, but without the hover and selection rings. Split views are saved whole, with the panels scrolled out of view. <i>PNG 2× / 4× / 8×</i> draws it again at that multiple of the size on screen (smaller only for very large split views). <i>SVG</i> keeps axes, text, gates and legend as vectors, editable in Illustrator or Inkscape, and the dots as one embedded high-resolution image, so the file stays small with many cells. Text uses Arial/Helvetica.</p>
   <p><b>Keys:</b> <span class="kbd">Esc</span> cancel polygon · <span class="kbd">Enter</span> close polygon</p>
   <p class="small" id="helpMeta"></p>
@@ -1009,7 +1009,7 @@ function renderStats() {
   }
   $("stats").innerHTML = h;
   const capped = M.samples.filter(s => s.n_shown < s.n_total);
-  $("capNote").innerHTML = capped.length ? `<div class="note">This report holds a random subset of cells for ${capped.length} sample(s) (${M.n.toLocaleString()} of ${M.n_total.toLocaleString()} cells). Percentages are estimates; <span class="kbd">vollmilch export</span> applies the gates to all cells.</div>` : "";
+  $("capNote").innerHTML = capped.length ? `<div class="note">This report holds a random subset of cells for ${capped.length} sample(s) (${M.n.toLocaleString()} of ${M.n_total.toLocaleString()} cells). Percentages are estimates; <span class="kbd">vollmilch to_qupath</span> and <span class="kbd">to_csv</span> apply the gates to all cells.</div>` : "";
 }
 function statsCSV() {
   const {L, tot, per} = statsData(); const rows = [["population", "path", "sample", "count", "parent_count", "pct_parent", "sample_total", "pct_total"]];

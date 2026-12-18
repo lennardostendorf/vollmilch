@@ -1,7 +1,7 @@
 /*
  * vollmilch -> QuPath: set the classification of existing cell objects from a vollmilch
- * classes.csv (written by `vollmilch export`). Use this when the cells are already in the
- * QuPath project (imported earlier from a vollmilch GeoJSON) and you only changed the gates.
+ * classes.csv (written by `vollmilch to_csv`). Use this when the cells are already in the
+ * QuPath project (imported earlier from `vollmilch to_qupath`) and you only changed the gates.
  * Objects are matched by name (= vollmilch cell_id, e.g. "Biopsy_A:1234").
  *
  * For a first import, drag the <image>_cells.geojson onto the open image instead

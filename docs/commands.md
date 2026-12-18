@@ -2,7 +2,7 @@
 
 Every command and option, generated from `vollmilch --help` by `docs/make_commands.py`. `vollmilch <command> --help` shows the same in the terminal, and `-v` / `--verbose` adds debug messages to the log of every command.
 
-[`init`](#init) · [`inspect`](#inspect) · [`samples`](#samples) · [`segment`](#segment) · [`extract`](#extract) · [`cofactors`](#cofactors) · [`pixels`](#pixels) · [`embed`](#embed) · [`report`](#report) · [`export`](#export) · [`to_seurat`](#to_seurat) · [`to_spe`](#to_spe) · [`to_spatialdata`](#to_spatialdata) · [`run`](#run)
+[`init`](#init) · [`inspect`](#inspect) · [`samples`](#samples) · [`segment`](#segment) · [`extract`](#extract) · [`cofactors`](#cofactors) · [`pixels`](#pixels) · [`embed`](#embed) · [`report`](#report) · [`to_qupath`](#to_qupath) · [`to_csv`](#to_csv) · [`to_seurat`](#to_seurat) · [`to_spe`](#to_spe) · [`to_spatialdata`](#to_spatialdata) · [`run`](#run)
 
 ## init
 
@@ -159,14 +159,14 @@ vollmilch report config [--output OUTPUT] [--gates GATES] [--title TITLE]
 | `--gates` | embed these gates as the report's starting gates |
 | `--title` | report title (default: report.title or project in the config) |
 
-## export
+## to_qupath
 
-Apply gates to all cells; write QuPath GeoJSON and class tables.
+QuPath GeoJSON of the gated cells (&lt;image&gt;_cells.geojson): classified by population, with measurements and gate flags.
 
 More: [Back to QuPath](qupath.md)
 
 ```
-vollmilch export config gates [--samples SAMPLES] [--only ONLY] [--measurements none|markers|all] [--full-path] [--no-geometry] [--spots] [--output OUTPUT]
+vollmilch to_qupath config gates [--samples SAMPLES] [--only ONLY] [--measurements none|markers|all] [--full-path] [--spots] [--output OUTPUT]
 ```
 
 | argument | what |
@@ -174,11 +174,27 @@ vollmilch export config gates [--samples SAMPLES] [--only ONLY] [--measurements 
 | `config` | config YAML |
 | `gates` | gates JSON saved from the viewer |
 | `--samples` | comma-separated sample names (default: all) |
-| `--only` | write only cells of this population to the GeoJSON |
+| `--only` | write only cells of this population |
 | `--measurements` | QuPath measurements per cell: none, markers (raw marker values and spot features) or all (also shape features); default markers |
 | `--full-path` | QuPath class = 'Parent: Child' (derived classes) |
-| `--no-geometry` | only the CSV tables |
 | `--spots` | also write the detected spots: &lt;image&gt;_spots.geojson |
+| `-o, --output` | output folder (default: &lt;output&gt;/export/&lt;gates name&gt;) |
+
+## to_csv
+
+Class tables of the gated cells: classes.csv (population and gate flags per cell) and population_counts.csv (per sample).
+
+More: [Back to QuPath](qupath.md)
+
+```
+vollmilch to_csv config gates [--samples SAMPLES] [--output OUTPUT]
+```
+
+| argument | what |
+|---|---|
+| `config` | config YAML |
+| `gates` | gates JSON saved from the viewer |
+| `--samples` | comma-separated sample names (default: all) |
 | `-o, --output` | output folder (default: &lt;output&gt;/export/&lt;gates name&gt;) |
 
 ## to_seurat

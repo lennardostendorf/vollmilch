@@ -146,7 +146,7 @@ thumbnails:
 # ---------------------------------------------------------------- report
 report:
   title: null
-  max_cells_per_sample: 150000  # cells loaded in the viewer (gating export applies to all cells)
+  max_cells_per_sample: 150000  # cells loaded in the viewer (to_qupath and to_csv use all cells)
   max_cells_total: 600000
   max_thumbnails_total: 40000   # report size is dominated by thumbnails (~0.5-1 kB per cell and channel)
   thumbnail_jpeg_quality: 90    # 100 = lossless PNG

@@ -2,6 +2,8 @@
 
 The cells, with every measure, the samples table, cell labels, embeddings and (with `--gates`) the gated populations, go to R or to scverse tools.
 
+Gated cells for QuPath (`to_qupath`) and as CSV tables (`to_csv`) are on [Back to QuPath](qupath.md).
+
 ## To Seurat
 
 ```bash

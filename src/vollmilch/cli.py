@@ -121,7 +121,7 @@ def cmd_inspect(a):
     cof = cfg["transform"].get("cofactors") or {}
     if cfg["transform"].get("_cofactors_missing"):
         print(f"cofactors   {cfg['transform']['_cofactors_file']} does not exist yet: run `vollmilch cofactors "
-              f"{a.config}` once every sample is extracted (embed, report, export, to_seurat and to_spe need it)")
+              f"{a.config}` once every sample is extracted (embed, report, to_qupath, to_csv, to_seurat and to_spe need it)")
     elif cof:
         unknown = [m for m in cof if m not in src.channel_names]
         f = cfg["transform"].get("_cofactors_file")
@@ -293,16 +293,23 @@ def cmd_report(a):
     print(p)
 
 
-def cmd_export(a):
-    from .export import export_gates
+def cmd_to_qupath(a):
+    from .export import to_qupath
     from .pipeline import setup_logging
 
     cfg = _cfg(a.config, cofactors=True)
     setup_logging(cfg.out, a.verbose)
-    d = export_gates(cfg, a.gates, samples=a.samples.split(",") if a.samples else None, only=a.only,
-                     measurements=a.measurements, full_path=a.full_path, out_dir=a.output, geometry=not a.no_geometry,
-                     spots=a.spots)
-    print(d)
+    print(to_qupath(cfg, a.gates, samples=a.samples.split(",") if a.samples else None, only=a.only,
+                    measurements=a.measurements, full_path=a.full_path, out_dir=a.output, spots=a.spots))
+
+
+def cmd_to_csv(a):
+    from .export import to_csv
+    from .pipeline import setup_logging
+
+    cfg = _cfg(a.config, cofactors=True)
+    setup_logging(cfg.out, a.verbose)
+    print(to_csv(cfg, a.gates, samples=a.samples.split(",") if a.samples else None, out_dir=a.output))
 
 
 def cmd_to_seurat(a):
@@ -429,16 +436,22 @@ def build_parser():
     s.add_argument("--gates", help="embed these gates as the report's starting gates")
     s.add_argument("--title", help="report title (default: report.title or project in the config)")
 
-    s = add("export", cmd_export, "apply gates to all cells; write QuPath GeoJSON and class tables")
+    s = add("to_qupath", cmd_to_qupath, "QuPath GeoJSON of the gated cells (<image>_cells.geojson): classified by population, "
+            "with measurements and gate flags")
     s.add_argument("gates", help="gates JSON saved from the viewer")
     s.add_argument("--samples", help="comma-separated sample names (default: all)")
-    s.add_argument("--only", help="write only cells of this population to the GeoJSON")
+    s.add_argument("--only", help="write only cells of this population")
     s.add_argument("--measurements", choices=["none", "markers", "all"], default="markers",
                    help="QuPath measurements per cell: none, markers (raw marker values and spot features) or all "
                         "(also shape features)")
     s.add_argument("--full-path", action="store_true", help="QuPath class = 'Parent: Child' (derived classes)")
-    s.add_argument("--no-geometry", action="store_true", help="only the CSV tables")
     s.add_argument("--spots", action="store_true", help="also write the detected spots: <image>_spots.geojson")
+    s.add_argument("-o", "--output", help="output folder (default: <output>/export/<gates name>)")
+
+    s = add("to_csv", cmd_to_csv, "class tables of the gated cells: classes.csv (population and gate flags per cell) "
+            "and population_counts.csv (per sample)")
+    s.add_argument("gates", help="gates JSON saved from the viewer")
+    s.add_argument("--samples", help="comma-separated sample names (default: all)")
     s.add_argument("-o", "--output", help="output folder (default: <output>/export/<gates name>)")
 
     s = add("to_seurat", cmd_to_seurat, "Seurat object (<YYMMDD>_seurat.rds, if R with Seurat is installed) or the matrix files to build one")

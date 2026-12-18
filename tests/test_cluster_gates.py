@@ -78,7 +78,7 @@ def test_union_of_drawn_gates_and_clusters(embedded):
 
 
 def test_exports_and_stale_cluster_warning(embedded, tmp_path, caplog):
-    from vollmilch.export import export_gates
+    from vollmilch.export import to_csv
     from vollmilch.gating import clusters_created
     from vollmilch.tables import cell_metadata
 
@@ -90,7 +90,7 @@ def test_exports_and_stale_cluster_warning(embedded, tmp_path, caplog):
     path.write_text(json.dumps(gates))
     want = np.isin(cats[KEY], ["0", "1"])
     with caplog.at_level(logging.WARNING, "vollmilch"):
-        out = export_gates(cfg, path, geometry=False)
+        out = to_csv(cfg, path)
     assert "computed at another time" not in caplog.text
     cls = pd.read_csv(out / "classes.csv")
     assert ((cls["population"] == "T").to_numpy() == want).all()

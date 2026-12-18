@@ -13,7 +13,7 @@ vollmilch_out/
   cofactors/  cofactors.html  suggested.csv  per_sample.csv
   images/<image>.ome.tif        (PNG sources)
   report.html
-  export/<gates>/  <image>_cells.geojson  classes.csv  population_counts.csv  <image>_spots.geojson
+  export/<gates>/  <image>_cells.geojson  <image>_spots.geojson  (to_qupath)  classes.csv  population_counts.csv  (to_csv)
   seurat/  <YYMMDD>_seurat.rds  make_seurat.R  matrix.mtx.gz  features.tsv.gz  barcodes.tsv.gz  asinh.mtx.gz  ...
   spe/     <YYMMDD>_spe.rds  make_spe.R  (same files as seurat/)
   <YYMMDD>_spatialdata.zarr/    (to_spatialdata)
