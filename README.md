@@ -113,7 +113,7 @@ write.csv(data.frame(cell_id = colnames(obj), celltype = obj$celltype), "celltyp
 cell_labels: celltypes.csv          # next to the config
 ```
 
-Then `vollmilch report config.yaml` (no new segmentation or embedding needed).
+Then `vollmilch report config.yaml` (no new segmentation or embedding needed). Every command that loads the cells (`report`, `embed`, the exports) and `vollmilch inspect` also writes the merged labels to `vollmilch_out/cell_labels.parquet` (with the source files and their dates), where `quattropak --vollmilch` finds them; after changing the CSV, run one of them again.
 
 ## Segmentation
 
@@ -340,6 +340,7 @@ vollmilch_out/
   samples/<sample>/  cells.parquet  nuclei_labels.tif  cell_labels.tif  thumbs.npz  meta.json  spots.parquet
                      grid.parquet  (mode grid; no nuclei_labels.tif)
   embeddings/<name>.parquet|json
+  cell_labels.parquet           (config cell_labels, merged; read by quattropak)
   qc/<sample>_segmentation.png  <sample>_spots_<channel>.png  <sample>_grid.png
   spots/summary.csv
   cofactors/  cofactors.html  suggested.csv  per_sample.csv
