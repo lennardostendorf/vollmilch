@@ -33,7 +33,8 @@ def _usage(name, sp):
         if _skip(a):
             continue
         if not a.option_strings:
-            parts.append(a.metavar or a.dest)
+            n = a.metavar or a.dest
+            parts.append({"?": f"[{n}]", "+": f"{n} ...", "*": f"[{n} ...]"}.get(a.nargs, n))
             continue
         opt = a.option_strings[-1]
         if a.nargs == 0:
@@ -66,7 +67,7 @@ def render():
             what = a.help or ""
             if a.choices and not all(c in what for c in a.choices):
                 what += f"; one of {', '.join(a.choices)}"
-            if a.default not in (None, False) and a.option_strings and "default" not in what:
+            if a.default is not None and a.default is not False and a.option_strings and "default" not in what:
                 what += f"; default {a.default}"
             out.append(f"| `{arg}` | {_cell(what).lstrip('; ')} |")
         out.append("")
