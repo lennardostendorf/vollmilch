@@ -1,4 +1,4 @@
-"""Nucleus / cell segmentation with Cellpose-SAM in overlapping windows, or a grid of squares
+"""Nucleus / cell segmentation with Cellpose 4 (Cellpose-SAM or CellposeDINO) in overlapping windows, or a grid of squares
 (segmentation.mode grid, at the end of this file).
 
 Each window is segmented independently; an object is kept by the window whose core
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import time
+from pathlib import Path
 
 import numpy as np
 from scipy import ndimage as ndi
@@ -64,10 +65,34 @@ def object_centroids(lab: np.ndarray, n: int | None = None):
 
 
 # ---------------------------------------------------------------------------- backends
+DINO_HINT = ("the CellposeDINO models (cpdino, cpdino-vitb) need Meta's dinov3 package: "
+             "pip install git+https://github.com/facebookresearch/dinov3")
+
+
+def check_cellpose_model(name, models):
+    """Refuse a model that the installed Cellpose does not know: Cellpose itself only logs a warning
+    and segments with its default model instead. models: the cellpose.models module."""
+    import importlib.util
+    import os
+
+    name = str(name)
+    if os.path.exists(name):
+        return
+    known = [*models.MODEL_NAMES, *models.get_user_models()]
+    if name not in known:
+        raise ValueError(f"segmentation.model {name!r} is neither a file nor a model of the installed Cellpose "
+                         f"({', '.join(known)}). cpsam_v2, cpdino and cpdino-vitb need Cellpose 4.2 or newer: "
+                         "pip install --upgrade cellpose")
+    if name.startswith("cpdino") and importlib.util.find_spec("dinov3") is None:
+        raise RuntimeError(DINO_HINT)  # before the weights are downloaded
+
+
 class CellposeBackend:
     def __init__(self, seg_cfg: dict, pixel_size_um: float):
         from cellpose import models
 
+        if seg_cfg.get("model"):
+            check_cellpose_model(seg_cfg["model"], models)
         gpu = seg_cfg.get("gpu", "auto")
         if gpu == "auto":
             try:
@@ -78,10 +103,16 @@ class CellposeBackend:
                 gpu = False
         kw = {"gpu": bool(gpu)}
         if seg_cfg.get("model"):
-            kw["pretrained_model"] = seg_cfg["model"]
+            kw["pretrained_model"] = str(seg_cfg["model"])
         t = time.time()
-        self.model = models.CellposeModel(**kw)
-        log.info("Cellpose model loaded (gpu=%s) in %.0f s", gpu, time.time() - t)
+        try:
+            self.model = models.CellposeModel(**kw)
+        except NameError as e:  # own model trained from cpdino, without dinov3: Cellpose fails on the missing import
+            if "dinov3" in str(e):
+                raise RuntimeError(DINO_HINT) from e
+            raise
+        self.model_name = Path(str(self.model.pretrained_model)).name  # also when the config leaves it to Cellpose
+        log.info("Cellpose model %s loaded (gpu=%s) in %.0f s", self.model_name, gpu, time.time() - t)
         d = seg_cfg.get("diameter_um")
         self.diameter = d / pixel_size_um if d else None
         self.flow_threshold = seg_cfg.get("flow_threshold", 0.4)

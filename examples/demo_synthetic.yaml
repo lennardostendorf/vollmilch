@@ -31,19 +31,23 @@ samples_table: ../data/samples.csv
 
 # ---------------------------------------------------------------- segmentation
 segmentation:
-  backend: watershed            # cellpose (Cellpose-SAM) | watershed (classical fallback, nuclei only)
+  backend: watershed            # cellpose (Cellpose 4) | watershed (classical fallback, nuclei only)
   mode: expand                  # nuclei : nuclei only (cell = nucleus)
                                 # expand : nuclei + ring of expand_um (like QuPath cell expansion)
-                                # cells  : nuclei AND whole cells with Cellpose-SAM, matched
+                                # cells  : nuclei AND whole cells with Cellpose, matched
   nuclear_channel: DAPI
   cyto_channels: []             # mode=cells: membrane/cytoplasm markers combined into one channel
   cyto_combine: max             # max | mean (after per-channel normalisation)
   expand_um: 3.0                # mode=expand; also for unmatched nuclei in mode=cells
   keep_unmatched_nuclei: true   # mode=cells: nuclei without a segmented cell become expanded cells
   require_nucleus: false        # mode=cells: drop cells without a nucleus
-  model: null                   # Cellpose model name or path; null = Cellpose default (Cellpose-SAM)
+  model: cpsam_v2               # Cellpose model name or path of your own model; null = Cellpose's default
+                                # cpsam_v2    : Cellpose-SAM, June 2026 (fewer false masks in dim regions)
+                                # cpdino      : CellposeDINO (DINOv3 ViT-L); needs the dinov3 package
+                                # cpdino-vitb : CellposeDINO, smaller and lighter; needs the dinov3 package
+                                # cpsam       : the first Cellpose-SAM (April 2025)
   gpu: auto                     # auto | true | false   (CUDA or Apple MPS)
-  diameter_um: null             # null = let Cellpose-SAM decide (it is size-invariant)
+  diameter_um: null             # null = let Cellpose decide (its models are size-invariant)
   flow_threshold: 0.4
   cellprob_threshold: 0.0
   batch_size: 8

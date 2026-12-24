@@ -540,7 +540,7 @@ def run_wizard(out: Path, ui: Prompter, kind=None, cwd: Path | None = None) -> d
     modes = ["nuclei", "expand", "cells", "grid"]
     mdesc = ["nuclei only (cell = nucleus): nuclear markers",
              "nuclei + a 3 µm ring, like QuPath's cell expansion",
-             "nuclei and whole cells from membrane markers (Cellpose-SAM)",
+             "nuclei and whole cells from membrane markers (Cellpose)",
              "no cells: squares of n pixels, clustered into tissue niches (like CORAL); no Cellpose needed"]
     ans["mode"] = modes[ui.choice("Segmentation", modes, 1, mdesc)]
     if ans["mode"] == "grid":
