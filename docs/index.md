@@ -6,7 +6,7 @@ Installation and a quick start are in the [README](../README.md). These pages fo
 |---|---|
 | [Setup](setup.md) | `vollmilch init`: the questions it asks, the config file, MELC and PNG data |
 | [Inputs](inputs.md) | image types, regions and TMA cores, the samples table, cell labels from Seurat or other tools |
-| [Segmentation](segmentation.md) | Cellpose-SAM modes, tiling, squares instead of cells (`mode: grid`) |
+| [Segmentation](segmentation.md) | modes, Cellpose models (Cellpose-SAM, CellposeDINO), tiling, squares instead of cells (`mode: grid`) |
 | [Features and measures](features.md) | the cell table's columns, `measures` (mean, median, ...), positive-marker counts |
 | [Spots](spots.md) | spot detection for RNA FISH and other punctate stains |
 | [Cofactors](cofactors.md) | asinh cofactors per marker and the ridge-plot viewer to choose them |

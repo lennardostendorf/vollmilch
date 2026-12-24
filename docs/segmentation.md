@@ -4,12 +4,31 @@
 
 | `segmentation.mode` | objects | compartments |
 |---|---|---|
-| `nuclei` | Cellpose-SAM on the nuclear channel | nucleus |
+| `nuclei` | Cellpose on the nuclear channel | nucleus |
 | `expand` | nuclei + a ring of `expand_um` (like QuPath cell expansion) | nucleus, cell, cytoplasm |
-| `cells` | nuclei **and** whole cells (Cellpose-SAM on `cyto_channels` + nuclear channel), matched by overlap. Unmatched nuclei become expanded cells (`keep_unmatched_nuclei`). | nucleus, cell, cytoplasm |
+| `cells` | nuclei **and** whole cells (Cellpose on `cyto_channels` + nuclear channel), matched by overlap. Unmatched nuclei become expanded cells (`keep_unmatched_nuclei`). | nucleus, cell, cytoplasm |
 | `grid` | squares of `grid_px` pixels instead of cells; no Cellpose (see [below](#squares-instead-of-cells-mode-grid)) | cell (= the square) |
 
 Regions are normalised once (percentiles over the whole region) and segmented in `tile_px` windows with `overlap_px` overlap. Each object comes from the window whose core contains its centroid, so no object is cut at a seam. `overlap_px` must be larger than the biggest cell diameter in pixels. Check `vollmilch_out/qc/<sample>_segmentation.png` (nuclei cyan, cells magenta).
+
+## Cellpose models
+
+`segmentation.model` picks the Cellpose 4 model. All of them segment nuclei and whole cells of any size without a diameter; they differ in the network they are built on.
+
+| `model` | network | weights | |
+|---|---|---|---|
+| `cpsam_v2` (default) | Cellpose-SAM: SAM ViT-L | 1.2 GB | June 2026; training fixed for low-contrast regions, so fewer spurious masks there |
+| `cpdino` | CellposeDINO: DINOv3 ViT-L | 1.2 GB | June 2026; larger image tiles (384 instead of 256 px), so more context around each cell |
+| `cpdino-vitb` | CellposeDINO: DINOv3 ViT-B | 0.3 GB | June 2026; smaller network |
+| `cpsam` | Cellpose-SAM: SAM ViT-L | 1.2 GB | April 2025; to reproduce older results |
+
+- The path of your own fine-tuned Cellpose 4 model works too. `null` takes the default of the installed Cellpose version. Cellpose 3 models (`cyto3`, `nuclei`) do not work with Cellpose 4.
+- The CellposeDINO models need the `dinov3` package, which is not on PyPI: `pip install git+https://github.com/facebookresearch/dinov3`, or the extra `dino` of vollmilch. It comes under Meta's DINOv3 License.
+- The weights are downloaded once, at the first use. Cellpose's models are trained on images licensed CC-BY-NC.
+- If the GPU runs out of memory with `cpdino` (its tiles are larger), lower `batch_size`.
+- Samples that are segmented already keep their masks when `model` changes; `vollmilch segment config.yaml --force` redoes them. The model used is in each sample's `meta.json` (`cellpose_model`). To compare two models, copy the config, change `model` and `output`, and segment one sample with each (`--samples A`).
+
+The models are described in [Cellpose4: improved generalization for biological segmentation](https://www.nature.com/articles/s41592-026-03283-8) (Nature Methods 2026).
 
 ## Squares instead of cells (`mode: grid`)
 

@@ -24,6 +24,8 @@ or as a standalone command with [uv](https://docs.astral.sh/uv/): `uv tool insta
 
 The [SpatialData export](docs/exports.md#to-spatialdata) (`vollmilch to_spatialdata`) needs the extra `spatial` (Python 3.12, a large dask/geopandas stack, so not part of `all`): `pip install "vollmilch[all,spatial] @ git+https://github.com/lennardostendorf/vollmilch"`.
 
+The CellposeDINO models (`segmentation.model: cpdino`, see [Cellpose models](docs/segmentation.md#cellpose-models)) need the extra `dino`, which installs Meta's `dinov3` package from GitHub: `pip install "vollmilch[all,dino] @ git+https://github.com/lennardostendorf/vollmilch"`.
+
 ## Quick start
 
 Make a project folder with your images in a `data` subfolder, and run every command from the project folder:
@@ -70,7 +72,7 @@ Each step has its own page in [docs/](docs/index.md), in the order of the pipeli
 |---|---|
 | [Setup](docs/setup.md) | `vollmilch init`: the questions it asks, the config file, MELC and PNG data |
 | [Inputs](docs/inputs.md) | image types, regions and TMA cores, the samples table, cell labels from Seurat or other tools |
-| [Segmentation](docs/segmentation.md) | Cellpose-SAM modes, tiling, squares instead of cells (`mode: grid`) |
+| [Segmentation](docs/segmentation.md) | modes, Cellpose models (Cellpose-SAM, CellposeDINO), tiling, squares instead of cells (`mode: grid`) |
 | [Features and measures](docs/features.md) | the cell table's columns, `measures` (mean, median, ...), positive-marker counts |
 | [Spots](docs/spots.md) | spot detection for RNA FISH and other punctate stains |
 | [Cofactors](docs/cofactors.md) | asinh cofactors per marker and the ridge-plot viewer to choose them |

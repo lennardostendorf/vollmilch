@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "vollmilch"
 dynamic = ["version"]  # from src/vollmilch/__init__.py
-description = "Multiplex histology: Cellpose-SAM segmentation, per-cell features, interactive HTML gating and QuPath round trip"
+description = "Multiplex histology: Cellpose segmentation, per-cell features, interactive HTML gating and QuPath round trip"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -15,7 +15,7 @@ dependencies = [
     "scikit-image>=0.21",
     "tifffile>=2023.7.10",
     "imagecodecs",
-    "zarr>=3.3",  # OME-NGFF 0.5 (Zarr v3 format); tifffile's zarr access to TIFFs
+    "zarr>=3.3,<3.5",  # OME-NGFF 0.5 (Zarr v3 format); zarr 3.5 cannot read TIFFs through tifffile (2026.12.12)
     "pandas>=2.0",
     "pyarrow>=12",
     "pyyaml>=6",
@@ -25,15 +25,20 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-segment = ["cellpose>=4.0"]
+segment = ["cellpose>=4.2"]
+# CellposeDINO models (segmentation.model cpdino, cpdino-vitb); not on PyPI and under Meta's DINOv3 License, so not in "all"
+dino = ["cellpose>=4.2", "dinov3 @ git+https://github.com/facebookresearch/dinov3"]
 embed = ["scanpy>=1.10", "anndata>=0.10", "harmonypy>=0.0.10", "leidenalg", "igraph", "scikit-learn"]
 # SpatialData export (vollmilch to_spatialdata); a large stack (dask, geopandas, datashader, ...), so not in "all"
 spatial = ["spatialdata>=0.9; python_version >= '3.12'", "anndata>=0.10"]
-all = ["cellpose>=4.0", "scanpy>=1.10", "anndata>=0.10", "harmonypy>=0.0.10", "leidenalg", "igraph", "scikit-learn"]
+all = ["cellpose>=4.2", "scanpy>=1.10", "anndata>=0.10", "harmonypy>=0.0.10", "leidenalg", "igraph", "scikit-learn"]
 test = ["pytest"]
 
 [project.scripts]
 vollmilch = "vollmilch.cli:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # dinov3
 
 [tool.hatch.version]
 path = "src/vollmilch/__init__.py"

@@ -84,6 +84,10 @@ def segment_sample(source, region, cfg, backend=None, force=False):
         if old.get("segmentation_mode", mode) != mode:
             log.warning("%s: segmented with mode %s, the config says %s; use --force to redo", region.sample,
                         old.get("segmentation_mode"), mode)
+        want = cfg["segmentation"].get("model") if cfg["segmentation"]["backend"] == "cellpose" and mode != "grid" else None
+        if want and old.get("cellpose_model", Path(str(want)).name) != Path(str(want)).name:
+            log.warning("%s: segmented with Cellpose model %s, the config says %s; use --force to redo", region.sample,
+                        old["cellpose_model"], want)
         log.info("%s: segmented already (use --force to redo)", region.sample)
         return backend
     t0 = time.time()
@@ -121,6 +125,8 @@ def segment_sample(source, region, cfg, backend=None, force=False):
         "image_path": source.image(region.image).path, "image_series": source.image(region.image).series,
         "seconds_segment": round(time.time() - t0, 1),
     })
+    if mode != "grid" and getattr(backend, "model_name", None):
+        meta["cellpose_model"] = backend.model_name
     if mode == "grid":
         meta["grid"] = {k: cfg["segmentation"][k] for k in ("grid_px", "grid_min_region_fraction", "grid_min_tissue_fraction",
                                                           "grid_tissue_threshold", "grid_tissue_smooth_um")}

@@ -14,7 +14,7 @@ samples_table: samples.csv                    # sample,patient,condition,run
 
 segmentation:
   backend: cellpose
-  mode: cells                 # Cellpose-SAM on nuclei AND whole cells (membrane markers), matched
+  mode: cells                 # Cellpose on nuclei AND whole cells (membrane markers), matched
   nuclear_channel: DAPI
   cyto_channels: [NaKATP, CD45, HLA1]
   expand_um: 3
